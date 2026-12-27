@@ -9,7 +9,7 @@ Needs Node 24 or newer. Nothing to install.
 - `/admin` is also where you run the night: pick a game, ask one question at a time, give points.
 - `/tv` is the TV screen: scores, the current game and the current question. Anyone with the link can follow along after entering a name. Names must be different and last 24 hours.
 - Speed questions: on `/admin`, press "Make this a speed question". Everyone on `/tv` gets an "I want to answer" button. The first click to reach the server wins, the other buttons stop working, and you see the name. If the answer is wrong, clear it and let everyone click again.
-- Form questions are in `fields.js`.
+- Form questions are in `fields.js`. Each player name must be unique. If someone sends the form with a name that is already used, the form asks them to change it.
 - Everything is stored in `data/`. Stop the server before copying that folder as a backup.
 
 To share the form from this computer, keep the server running and run this in a second terminal:
@@ -20,6 +20,14 @@ Send people the https address it prints. The address changes each time you resta
 Settings: `PORT`, `HOST`, `DATA_DIR` environment variables.
 
 To load the starter questions, start the app once, then run `node add-questions.js`. Edit that file to change them.
+
+## Update the app
+
+When you want the latest version from GitHub, run this in the app folder:
+
+    ./update.sh
+
+It checks GitHub. If there are new updates, it pulls them and restarts the app. If nothing changed, it leaves the running app alone. The game data in `data/` stays as it is.
 
 ## Agent page
 

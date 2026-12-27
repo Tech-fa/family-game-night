@@ -19,8 +19,9 @@ Allowed actions (fields marked ? are optional; leave out what should not change)
 {"do":"add_team","name":"","color":"#rrggbb"?}
 {"do":"edit_team","id":1,"name":""?,"color":""?}
 {"do":"delete_team","id":1}
-{"do":"add_player","name":"","household":"","age":"","team":""?,"answers":{}?}
+{"do":"add_player","name":"","household":"","age":"?","team":""?,"answers":{}?}
 {"do":"edit_player","id":1,"name":""?,"household":""?,"age":""?,"team":""?,"answers":{}?}   team is a team id or exact team name, or null for no team
+Player names must be unique. If a name is already taken, do not add or rename; say so in "reply".
 {"do":"delete_player","id":1}
 {"do":"add_question","category":"","prompt":"","answer":"","points":10}
 {"do":"edit_question","id":1,"category":""?,"prompt":""?,"answer":""?,"points":10?,"asked":false?}
@@ -28,7 +29,7 @@ Allowed actions (fields marked ? are optional; leave out what should not change)
 {"do":"add_points","team":"","points":10,"note":""?}   points may be negative
 {"do":"delete_score","id":1}
 {"do":"sort_teams","everyone":false}   puts players on even teams; everyone true also moves players who already have a team
-age is one of: ${AGES.join(' | ')}
+age is optional. If given, it is one of: ${AGES.join(' | ')}
 answers keys: ${FIELDS.map(f => f.key).join(', ')}
 Categories Who is it?, Two truths and a lie, Family Feud, Challenge and Final question are their own games. Any other category is Trivia.
 Family Feud answers go one per line, most common first, like "Omar (9)".
@@ -52,7 +53,8 @@ export function createAgent({ db, all, get, run, assign, colors }) {
   const row = (table, id) => get(`SELECT * FROM ${table} WHERE id=?`, whole(id, 'id', 1, 1e9)) || fail(`there is no entry ${id} in ${table}`);
   const team = v => { const s = String(v ?? '').trim(); return get('SELECT * FROM teams WHERE name=? COLLATE NOCASE', s) || (/^\d{1,9}$/.test(s) && get('SELECT * FROM teams WHERE id=?', Number(s))) || fail(`there is no team called ${s || 'that'}`); };
   const color = v => /^#[0-9a-f]{6}$/i.test(v) ? v : fail('the color is not valid');
-  const age = v => AGES.includes(v) ? v : fail(`the age group must be one of: ${AGES.join(', ')}`);
+  const age = v => v == null || v === '' ? '' : AGES.includes(v) ? v : fail(`the age group must be one of: ${AGES.join(', ')}`);
+  const takenName = (name, exceptId = 0) => get('SELECT 1 FROM players WHERE name=? COLLATE NOCASE AND id<>?', name, exceptId);
   const answers = (v, old = {}) => {
     if (!v || typeof v !== 'object' || Array.isArray(v)) fail('answers are not in the right form');
     const out = { ...old };
@@ -69,10 +71,11 @@ export function createAgent({ db, all, get, run, assign, colors }) {
     add_team(a) { const name = str(a.name, 'team name', 40); run('INSERT INTO teams (name,color) VALUES (?,?)', name, a.color ? color(a.color) : colors()); return `Add team ${name}`; },
     edit_team(a) { const t = row('teams', a.id), s = {}; if (has(a, 'name')) s.name = str(a.name, 'team name', 40); if (has(a, 'color')) s.color = color(a.color); update('teams', t.id, s); return `Change team ${t.name}${s.name && s.name !== t.name ? ` to ${s.name}` : ''}${s.color ? `, color ${s.color}` : ''}`; },
     delete_team(a) { const t = row('teams', a.id); run('DELETE FROM teams WHERE id=?', t.id); return `Delete team ${t.name} and all its points`; },
-    add_player(a) { const name = str(a.name, 'player name', 80), t = a.team == null || a.team === '' ? null : team(a.team);
+    add_player(a) { const name = str(a.name, 'player name', 80).replace(/\s+/g, ' '), t = a.team == null || a.team === '' ? null : team(a.team);
+      if (takenName(name)) fail(`the name ${name} is already taken. Please change it`);
       run('INSERT INTO players (name,household,age,team_id,answers) VALUES (?,?,?,?,?)', name, str(a.household, 'household', 80), age(a.age), t?.id ?? null, answers(a.answers ?? {})); return `Add player ${name}${t ? ` to ${t.name}` : ''}`; },
     edit_player(a) { const p = row('players', a.id), s = {}, said = [];
-      if (has(a, 'name')) { s.name = str(a.name, 'player name', 80); said.push(`name ${s.name}`); }
+      if (has(a, 'name')) { s.name = str(a.name, 'player name', 80).replace(/\s+/g, ' '); if (takenName(s.name, p.id)) fail(`the name ${s.name} is already taken. Please change it`); said.push(`name ${s.name}`); }
       if (has(a, 'household')) { s.household = str(a.household, 'household', 80); said.push(`household ${s.household}`); }
       if (has(a, 'age')) { s.age = age(a.age); said.push(`age ${s.age}`); }
       if (has(a, 'team')) { const t = a.team === null || a.team === '' ? null : team(a.team); s.team_id = t?.id ?? null; said.push(t ? `team ${t.name}` : 'no team'); }

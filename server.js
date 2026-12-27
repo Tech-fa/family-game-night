@@ -112,7 +112,7 @@ function assign(everyone) {
   for (const p of todo) {
     const rate = t => {
       const m = ps.filter(x => x.team_id === t.id);
-      return [m.length, m.filter(x => house(x) === house(p)).length * 2 + m.filter(x => x.age === p.age).length, Math.random()];
+      return [m.length, m.filter(x => house(x) === house(p)).length * 2 + (p.age ? m.filter(x => x.age === p.age).length : 0), Math.random()];
     };
     const best = ts.map(t => ({ t, k: rate(t) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2])[0].t;
     p.team_id = best.id;
@@ -123,19 +123,22 @@ function assign(everyone) {
 const agent = createAgent({ db, all, get, run, assign, colors: freeColor });
 
 // ---------- pages ----------
-const formPage = () => page('Family Game Night', h`<div class="hero"><h1>Family Game Night</h1>
+const formPage = (err, form) => {
+  const val = k => form ? String(form.get(k) || '') : '';
+  return page('Family Game Night', h`<div class="hero"><h1>Family Game Night</h1>
 <p>Tell us a little about yourself. Your answers become questions in the game, so keep them secret until then.</p></div>
 <form method="post" action="/submit" class="card stack">
-<label>Your name<input name="name" required maxlength="80" autocomplete="name"></label>
-<label>Your household<small>So we can split homes across teams. For example: "Sam and Rita's house".</small><input name="household" required maxlength="80"></label>
-<label>Age group<select name="age" required><option value="">Choose one</option>${options(AGES.map(a => [a, a]))}</select></label>
+${err && h`<p class="err">${err}</p>`}
+<label>Your name<input name="name" required maxlength="80" autocomplete="name" value="${val('name')}"></label>
+<label>Your household<small>So we can split homes across teams. For example: "Sam and Rita's house".</small><input name="household" required maxlength="80" value="${val('household')}"></label>
 ${SECTIONS.map(s => h`<fieldset><legend>${s.title}</legend><p class="muted">${s.hint}</p>${s.fields.map(f => h`<label>${f.label}
-${f.long ? h`<textarea name="${f.key}" rows="3" maxlength="600"></textarea>` : h`<input name="${f.key}" maxlength="${f.tally ? 60 : 200}">`}</label>`)}</fieldset>`)}
+${f.long ? h`<textarea name="${f.key}" rows="3" maxlength="600">${val(f.key)}</textarea>` : h`<input name="${f.key}" maxlength="${f.tally ? 60 : 200}" value="${val(f.key)}">`}</label>`)}</fieldset>`)}
 <fieldset><legend>Before you send</legend>
-<label>Is anything off limits?<small>Only the host sees this.</small><textarea name="off_limits" rows="2" maxlength="600"></textarea></label>
-<label class="check"><input type="checkbox" name="ok" value="1" required> I'm happy for my other answers to be read out at the game.</label>
+<label>Is anything off limits?<small>Only the host sees this.</small><textarea name="off_limits" rows="2" maxlength="600">${val('off_limits')}</textarea></label>
+<label class="check"><input type="checkbox" name="ok" value="1" required ${val('ok') && new Safe('checked')}> I'm happy for my other answers to be read out at the game.</label>
 <label class="hp" aria-hidden="true">Leave this empty<input name="website" tabindex="-1" autocomplete="off"></label></fieldset>
 <button class="big">Send my answers</button></form>`);
+};
 
 const notice = (title, text) => page(title, h`<div class="hero"><h1>${title}</h1><p>${text}</p><p><a href="/">Fill it in for someone else</a></p></div>`);
 
@@ -189,7 +192,7 @@ ${post('/admin/assign', h`<input type="hidden" name="everyone" value="1">${confi
 <p class="muted">Assigning keeps team sizes even, then splits households and mixes ages.</p>
 ${post('/admin/players', h`<input name="name" placeholder="Add someone by name" required maxlength="80" aria-label="Name"><input name="household" placeholder="Household" required maxlength="80" aria-label="Household"><select name="age" aria-label="Age group">${options(AGES.map(a => [a, a]), AGES[2])}</select><button>Add player</button>`, 'card row')}
 ${ps.map(p => { const a = JSON.parse(p.answers), given = FIELDS.filter(f => a[f.key]);
-  return h`<section class="card" id="p${p.id}"><div class="row spread"><div><h2>${p.name}</h2><span class="muted">${p.household} · ${p.age}</span></div>
+  return h`<section class="card" id="p${p.id}"><div class="row spread"><div><h2>${p.name}</h2><span class="muted">${p.household}${p.age && h` · ${p.age}`}</span></div>
 ${post(`/admin/players/${p.id}/team`, h`<select name="team" aria-label="Team for ${p.name}" onchange="this.form.submit()">${options([['', 'No team'], ...ts.map(t => [t.id, t.name])], p.team_id)}</select><noscript><button>Save</button></noscript>`)}</div>
 ${p.off_limits && h`<p class="err"><b>Off limits:</b> ${p.off_limits}</p>`}
 <details><summary>${given.length ? `${given.length} answers` : 'No answers'}</summary><dl>${given.map(f => h`<dt>${f.label}</dt><dd>${a[f.key]} ${f.quiz && post(`/admin/players/${p.id}/question`, h`<button name="field" value="${f.key}" class="link">Make a question</button>`)}</dd>`)}</dl>
@@ -281,6 +284,8 @@ const text = (f, k, max, need) => {
 };
 const int = (f, k, min, max) => { const n = Number(f.get(k) || NaN); if (!Number.isInteger(n) || n < min || n > max) throw new Bad(`${k} must be a whole number from ${min} to ${max}.`); return n; };
 const age = f => { const a = f.get('age'); if (!AGES.includes(a)) throw new Bad('Please choose an age group.'); return a; };
+const cleanName = (f, max = 80) => text(f, 'name', max, true).replace(/\s+/g, ' ');
+const takenName = (name, exceptId = 0) => !!get('SELECT 1 FROM players WHERE name=? COLLATE NOCASE AND id<>?', name, exceptId);
 const hash = s => crypto.createHash('sha256').update(s).digest();
 const cookie = (req, name = 'sid') => new RegExp(`(?:^|;\\s*)${name}=([\\w-]+)`).exec(req.headers.cookie || '')?.[1];
 const guestOf = req => { const c = cookie(req, 'guest'); return c && get('SELECT * FROM guests WHERE token=?', hash(c).toString('hex')); };
@@ -331,7 +336,7 @@ const ACTIONS = [
     run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, pts, `${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
     if (!feudAnswers(q)) run('UPDATE live SET revealed=1'); return '/admin'; }],
   ['assign', f => { db.exec('BEGIN'); try { assign(!!f.get('everyone')); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } return '/admin/players'; }],
-  ['players', f => { run('INSERT INTO players (name,household,age) VALUES (?,?,?)', text(f, 'name', 80, true), text(f, 'household', 80, true), age(f)); return '/admin/players'; }],
+  ['players', f => { const name = cleanName(f); if (takenName(name)) throw new Bad('That name is already taken. Please change it.'); run('INSERT INTO players (name,household,age) VALUES (?,?,?)', name, text(f, 'household', 80, true), age(f)); return '/admin/players'; }],
   ['players/:id/team', (f, id) => { const t = f.get('team') ? int(f, 'team', 1, 1e9) : null; if (t && !get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404); run('UPDATE players SET team_id=? WHERE id=?', t, id); return `/admin/players#p${id}`; }],
   ['players/:id/delete', (f, id) => { run('DELETE FROM players WHERE id=?', id); return '/admin/players'; }],
   ['players/:id/question', (f, id) => { const p = get('SELECT * FROM players WHERE id=?', id), d = FIELDS.find(x => x.key === f.get('field')); if (!p || !d) throw new Bad('Not found.', 404);
@@ -372,11 +377,13 @@ async function handle(req, res) {
   if (isPost && url === '/submit') {
     const f = await body(req);
     if (f.get('website')) return go(res, '/thanks');
-    if (!f.get('ok')) throw new Bad('Please tick the box saying your answers can be read out.');
+    if (!f.get('ok')) return send(res, formPage('Please tick the box saying your answers can be read out.', f), 400);
     if (get('SELECT COUNT(*) n FROM players').n >= 500) throw new Bad('The form is full. Please tell the host.', 429);
+    const name = cleanName(f);
+    if (takenName(name)) return send(res, formPage('That name is already taken. Please change it and send your answers again.', f), 409);
     const a = {};
     for (const d of FIELDS) { const v = text(f, d.key, d.long ? 600 : d.tally ? 60 : 200); if (v) a[d.key] = v; }
-    run('INSERT INTO players (name,household,age,answers,off_limits) VALUES (?,?,?,?,?)', text(f, 'name', 80, true), text(f, 'household', 80, true), age(f), JSON.stringify(a), text(f, 'off_limits', 600));
+    run('INSERT INTO players (name,household,age,answers,off_limits) VALUES (?,?,?,?,?)', name, text(f, 'household', 80, true), '', JSON.stringify(a), text(f, 'off_limits', 600));
     return go(res, '/thanks');
   }
   if (isPost && url === '/tv/name') {
