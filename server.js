@@ -65,7 +65,7 @@ const teams = () => all(`SELECT t.*, COALESCE((SELECT SUM(points) FROM scores WH
 const live = () => get(`SELECT q.*, l.revealed, l.speed FROM live l JOIN questions q ON q.id=l.question_id`);
 
 // A question's category decides its game. Any category not listed here is Trivia.
-const GAMES = ['Trivia', 'Who is it?', 'Two truths and a lie', 'Family Feud', 'Challenge', 'Final question'];
+const GAMES = ['Trivia', 'Who is it?', 'Family Feud', 'Challenge', 'Final question'];
 const FEUD = 'Family Feud';
 const gameOf = category => GAMES.find(g => g.toLowerCase() === category.trim().toLowerCase()) || 'Trivia';
 const currentGame = () => { const q = live(); return q ? gameOf(q.category) : get('SELECT game FROM live').game; };
@@ -196,7 +196,6 @@ ${ps.map(p => { const a = JSON.parse(p.answers), given = FIELDS.filter(f => a[f.
 ${post(`/admin/players/${p.id}/team`, h`<select name="team" aria-label="Team for ${p.name}" onchange="this.form.submit()">${options([['', 'No team'], ...ts.map(t => [t.id, t.name])], p.team_id)}</select><noscript><button>Save</button></noscript>`)}</div>
 ${p.off_limits && h`<p class="err"><b>Off limits:</b> ${p.off_limits}</p>`}
 <details><summary>${given.length ? `${given.length} answers` : 'No answers'}</summary><dl>${given.map(f => h`<dt>${f.label}</dt><dd>${a[f.key]} ${f.quiz && post(`/admin/players/${p.id}/question`, h`<button name="field" value="${f.key}" class="link">Make a question</button>`)}</dd>`)}</dl>
-${a.truth1 && a.truth2 && a.lie && post(`/admin/players/${p.id}/question`, h`<button name="field" value="lie">Make a two truths and a lie question</button>`)}
 ${post(`/admin/players/${p.id}/delete`, confirmBtn('Delete player', `Delete ${p.name} and their answers?`))}</details></section>`; })}`, 'players');
 }
 
@@ -341,9 +340,6 @@ const ACTIONS = [
   ['players/:id/delete', (f, id) => { run('DELETE FROM players WHERE id=?', id); return '/admin/players'; }],
   ['players/:id/question', (f, id) => { const p = get('SELECT * FROM players WHERE id=?', id), d = FIELDS.find(x => x.key === f.get('field')); if (!p || !d) throw new Bad('Not found.', 404);
     const a = JSON.parse(p.answers);
-    if (d.key === 'lie') { if (!a.truth1 || !a.truth2 || !a.lie) throw new Bad('That player did not give two truths and a lie.');
-      const s = [a.truth1, a.truth2, a.lie].map(x => ({ x, r: Math.random() })).sort((x, y) => x.r - y.r).map(o => o.x);
-      return `/admin/questions#q${addQuestion('Two truths and a lie', `Which one is the lie about ${p.name}?\n${s.map((x, i) => `${i + 1}. ${x}`).join('\n')}`, `${s.indexOf(a.lie) + 1}. ${a.lie}`)}`; }
     if (!d.quiz || !a[d.key]) throw new Bad('There is no answer to use.');
     return `/admin/questions#q${addQuestion('Who is it?', `${d.quiz}\n“${a[d.key]}”`, p.name)}`; }],
   ['questions', f => `/admin/questions#q${addQuestion(...qFields(f))}`],
