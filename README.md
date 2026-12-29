@@ -6,7 +6,9 @@ Needs Node 24 or newer. Nothing to install.
 
 - `/` is the public form for players.
 - `/admin` is for the host. The password is in `data/password.txt`. Edit that file and restart to change it.
-- `/admin` is also where you run the night: pick a game, ask one question at a time, give points.
+- `/admin` is also where you run the night: pick a game, ask one question at a time, give points. A team can go 5x on the current question: a correct answer wins 5 times the points, and a miss loses 5 times the points.
+- `/admin/survey` shows who gave each survey answer. If someone wrote "me", it is counted as their own name. You can edit a spelling or merge two answers that are the same person.
+- On `/admin/players`, "Make Who is it questions from every answer" turns the About you answers into questions. Survey answers are not included.
 - `/tv` is the TV screen: scores, the current game and the current question. Anyone with the link can follow along after entering a name. Names must be different and last 24 hours.
 - Speed questions: on `/admin`, press "Make this a speed question". Everyone on `/tv` gets an "I want to answer" button. The first click to reach the server wins, the other buttons stop working, and you see the name. If the answer is wrong, clear it and let everyone click again.
 - Form questions are in `fields.js`. Each player name must be unique. If someone sends the form with a name that is already used, the form asks them to change it.
@@ -19,7 +21,7 @@ To share the form from this computer, keep the server running and run this in a 
 Send people the https address it prints. The address changes each time you restart the tunnel.
 Settings: `PORT`, `HOST`, `DATA_DIR` environment variables.
 
-To load the starter questions, start the app once, then run `node add-questions.js`. Edit that file to change them.
+The app adds any missing starter questions when it starts, including the challenges and the trivia sets. You can also run `node add-questions.js`. Edit `starter-questions.js` to change them.
 
 ## Update the app
 
