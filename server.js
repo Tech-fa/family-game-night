@@ -36,7 +36,7 @@ INSERT OR IGNORE INTO live (id) VALUES (1);
 CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, name TEXT NOT NULL, joined INTEGER NOT NULL);
 `);
 // speed: the question on now is a speed question. round: goes up each time the buttons open. first_guest: who clicked first.
-for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '[]'"]])
+for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '{}'"], ['times', 'INTEGER NOT NULL DEFAULT 5']])
   if (!db.prepare('PRAGMA table_info(live)').all().some(c => c.name === name)) db.exec(`ALTER TABLE live ADD COLUMN ${name} ${type}`);
 const all = (q, ...a) => db.prepare(q).all(...a);
 const get = (q, ...a) => db.prepare(q).get(...a);
@@ -85,6 +85,7 @@ const levered = () => {
 };
 const leverOf = id => levered()[String(id)] || 0;
 const leverLabel = () => teams().filter(t => leverOf(t.id)).map(t => `${t.name} on ${leverOf(t.id)}x`).join(', ');
+const lastTimes = () => get('SELECT times FROM live').times || 5;
 const ask = q => { run('UPDATE questions SET used=1 WHERE id=?', q.id); setLive(gameOf(q.category), q.id); };
 function nextQuestion(game, current) {
   const list = questionsIn(game), at = list.findIndex(q => q.id === current) + 1;
@@ -189,7 +190,7 @@ ${post('/admin/live/game', GAMES.map(g => h`<button name="game" value="${g}" cla
 ${feud ? h`<p class="muted">Tap an answer to show it on the TV.</p>${post('/admin/live/reveal', h`${cur}${feud.map((a, i) => h`<button name="index" value="${i}" class="${a.shown ? 'shown' : ''}" aria-pressed="${a.shown ? 'true' : 'false'}"><span>${i + 1}. ${a.text}</span><b>${a.count}</b></button>`)}`, 'feud')}`
   : h`<p class="ans">${game === 'Challenge' ? 'How to win' : 'Answer'}: <b class="pre">${q.answer || 'none written'}</b></p>`}
 ${ts.length > 0 && h`<div class="speed"><p class="muted">Leverage: a correct answer wins that many times the points. A miss loses that many times the points.</p>
-${post('/admin/live/leverage', h`${cur}<label class="pts">Times<input type="number" name="times" value="5" required step="1" min="1" max="100"></label>${ts.map(t => h`<button name="team" value="${t.id}" class="${leverOf(t.id) ? 'primary' : ''}">${leverOf(t.id) ? `${t.name} is on ${leverOf(t.id)}x` : `${t.name} leverage`}</button>`)}`, 'row')}
+${post('/admin/live/leverage', h`${cur}<label class="pts">Times<input type="number" name="times" value="${lastTimes()}" required step="1" min="1" max="100"></label>${ts.map(t => h`<button name="team" value="${t.id}" class="${leverOf(t.id) ? 'primary' : ''}">${leverOf(t.id) ? `${t.name} is on ${leverOf(t.id)}x` : `${t.name} leverage`}</button>`)}`, 'row')}
 ${teams().some(t => leverOf(t.id)) ? h`<div class="row">${ts.filter(t => leverOf(t.id)).map(t => post('/admin/live/miss', h`${cur}<button name="team" value="${t.id}" class="danger">${t.name} missed ${leverOf(t.id)}x, lose ${q.points * leverOf(t.id)}</button>`))}</div>` : ''}</div>`}
 ${ts.length > 0 && post('/admin/live/award', h`${cur}<label class="pts">Points<input type="number" name="points" value="${q.points}" required step="1" min="-10000" max="10000"></label>${ts.map(t => h`<button name="team" value="${t.id}" style="background:${t.color}">${leverOf(t.id) ? `${t.name} ${leverOf(t.id)}x` : t.name}</button>`)}`, 'award')}
 ${log[0] && h`<div class="row last"><span>Last: <b>${log[0].points > 0 ? '+' : ''}${log[0].points} ${log[0].name}</b></span> ${undo(log[0])}</div>`}
@@ -379,7 +380,8 @@ const ACTIONS = [
     if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
     if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
     const map = levered();
-    if (leverOf(t)) delete map[String(t)]; else map[String(t)] = int(f, 'times', 1, 100);
+    if (leverOf(t)) delete map[String(t)];
+    else { const times = int(f, 'times', 1, 100); map[String(t)] = times; run('UPDATE live SET times=?', times); }
     run('UPDATE live SET leverage=?', JSON.stringify(map)); return '/admin'; }],
   ['live/award', f => { const q = live(), t = int(f, 'team', 1, 1e9); let pts = int(f, 'points', -10000, 10000);
     if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
