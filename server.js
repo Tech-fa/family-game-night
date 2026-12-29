@@ -36,7 +36,7 @@ INSERT OR IGNORE INTO live (id) VALUES (1);
 CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, name TEXT NOT NULL, joined INTEGER NOT NULL);
 `);
 // speed: the question on now is a speed question. round: goes up each time the buttons open. first_guest: who clicked first.
-for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '[]'"]])
+for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '{}'"], ['times', 'INTEGER NOT NULL DEFAULT 5']])
   if (!db.prepare('PRAGMA table_info(live)').all().some(c => c.name === name)) db.exec(`ALTER TABLE live ADD COLUMN ${name} ${type}`);
 const all = (q, ...a) => db.prepare(q).all(...a);
 const get = (q, ...a) => db.prepare(q).get(...a);
@@ -73,10 +73,19 @@ const currentGame = () => { const q = live(); return q ? gameOf(q.category) : ge
 const questionsIn = game => all('SELECT * FROM questions ORDER BY id').filter(q => gameOf(q.category) === game)
   .sort((a, b) => game === 'Trivia' ? a.points - b.points || a.id * 37 % 101 - b.id * 37 % 101 || a.id - b.id : 0);
 // Every change of question goes through here, so the next one never starts with the last one's speed setting or winner.
-const setLive = (game, id = null) => run('UPDATE live SET game=?, question_id=?, revealed=0, speed=0, first_guest=NULL, leverage=?', game, id, '[]');
-const LEVERAGE = 5;
-const levered = () => { try { return JSON.parse(get('SELECT leverage FROM live').leverage || '[]'); } catch { return []; } };
-const leverNames = () => { const ids = levered(); return teams().filter(t => ids.includes(t.id)).map(t => t.name); };
+const setLive = (game, id = null) => run('UPDATE live SET game=?, question_id=?, revealed=0, speed=0, first_guest=NULL, leverage=?', game, id, '{}');
+// leverage is { teamId: times }. Older games stored a list of team ids, which all meant 5x.
+const levered = () => {
+  try {
+    const raw = JSON.parse(get('SELECT leverage FROM live').leverage || '{}');
+    if (Array.isArray(raw)) return Object.fromEntries(raw.map(id => [String(id), 5]));
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, n]) => Number.isInteger(n) && n >= 1).map(([id, n]) => [String(id), n]));
+  } catch { return {}; }
+};
+const leverOf = id => levered()[String(id)] || 0;
+const leverLabel = () => teams().filter(t => leverOf(t.id)).map(t => `${t.name} on ${leverOf(t.id)}x`).join(', ');
+const lastTimes = () => get('SELECT times FROM live').times || 5;
 const ask = q => { run('UPDATE questions SET used=1 WHERE id=?', q.id); setLive(gameOf(q.category), q.id); };
 function nextQuestion(game, current) {
   const list = questionsIn(game), at = list.findIndex(q => q.id === current) + 1;
@@ -175,14 +184,15 @@ ${post('/admin/teams', h`<input name="name" placeholder="New team name" required
   return page('Game', h`<div class="strip">${ts.map(t => h`<div style="background:${t.color}"><span>${t.name}</span><b>${t.score}</b></div>`)}</div>
 ${!ts.length && h`<section class="card"><h2>Add your teams to start</h2>${teamTools}</section>`}
 ${post('/admin/live/game', GAMES.map(g => h`<button name="game" value="${g}" class="${g === game ? 'primary' : ''}" ${g === game && new Safe('aria-current="true"')}>${g} <small>${left(g)}</small></button>`), 'row games')}
+<div class="row resetgames"><span class="muted">Reset a game</span>${GAMES.filter(g => questionsIn(g).length).map(g => post('/admin/live/restart', h`<input type="hidden" name="game" value="${g}">${confirmBtn(`Reset ${g}`, `Mark every ${g} question as not asked? Points stay as they are.`)}`))}</div>
 <section class="card stage">${!game ? h`<h1>Pick a game to start</h1><p class="muted">The number is how many questions are left in it.</p>`
   : q ? h`<p class="muted">${game}${q.category !== game && ` · ${q.category}`} · ${remaining} left after this</p><p class="ask">${q.prompt}</p>
 ${feud ? h`<p class="muted">Tap an answer to show it on the TV.</p>${post('/admin/live/reveal', h`${cur}${feud.map((a, i) => h`<button name="index" value="${i}" class="${a.shown ? 'shown' : ''}" aria-pressed="${a.shown ? 'true' : 'false'}"><span>${i + 1}. ${a.text}</span><b>${a.count}</b></button>`)}`, 'feud')}`
   : h`<p class="ans">${game === 'Challenge' ? 'How to win' : 'Answer'}: <b class="pre">${q.answer || 'none written'}</b></p>`}
-${ts.length > 0 && h`<div class="speed"><p class="muted">5x: a correct answer wins 5 times the points. A miss loses 5 times the points.</p>
-<div class="row">${ts.map(t => post('/admin/live/leverage', h`${cur}<button name="team" value="${t.id}" class="${levered().includes(t.id) ? 'primary' : ''}">${levered().includes(t.id) ? `${t.name} is on 5x` : `${t.name} 5x`}</button>`))}</div>
-${levered().length > 0 && h`<div class="row">${ts.filter(t => levered().includes(t.id)).map(t => post('/admin/live/miss', h`${cur}<button name="team" value="${t.id}" class="danger">${t.name} missed 5x, lose ${q.points * LEVERAGE}</button>`))}</div>`}</div>`}
-${ts.length > 0 && post('/admin/live/award', h`${cur}<label class="pts">Points<input type="number" name="points" value="${q.points}" required step="1" min="-10000" max="10000"></label>${ts.map(t => h`<button name="team" value="${t.id}" style="background:${t.color}">${levered().includes(t.id) ? `${t.name} 5x` : t.name}</button>`)}`, 'award')}
+${ts.length > 0 && h`<div class="speed"><p class="muted">Leverage: a correct answer wins that many times the points. A miss loses that many times the points.</p>
+${post('/admin/live/leverage', h`${cur}<label class="pts">Times<input type="number" name="times" value="${lastTimes()}" required step="1" min="1" max="100"></label>${ts.map(t => h`<button name="team" value="${t.id}" class="${leverOf(t.id) ? 'primary' : ''}">${leverOf(t.id) ? `${t.name} is on ${leverOf(t.id)}x` : `${t.name} leverage`}</button>`)}`, 'row')}
+${teams().some(t => leverOf(t.id)) ? h`<div class="row">${ts.filter(t => leverOf(t.id)).map(t => post('/admin/live/miss', h`${cur}<button name="team" value="${t.id}" class="danger">${t.name} missed ${leverOf(t.id)}x, lose ${q.points * leverOf(t.id)}</button>`))}</div>` : ''}</div>`}
+${ts.length > 0 && post('/admin/live/award', h`${cur}<label class="pts">Points<input type="number" name="points" value="${q.points}" required step="1" min="-10000" max="10000"></label>${ts.map(t => h`<button name="team" value="${t.id}" style="background:${t.color}">${leverOf(t.id) ? `${t.name} ${leverOf(t.id)}x` : t.name}</button>`)}`, 'award')}
 ${log[0] && h`<div class="row last"><span>Last: <b>${log[0].points > 0 ? '+' : ''}${log[0].points} ${log[0].name}</b></span> ${undo(log[0])}</div>`}
 ${game === 'Trivia' ? (!q.revealed || q.speed) ? h`<div class="speed"><p class="muted">Trivia answer button</p><p id="first" class="${speedRound()?.id ? 'won' : ''}" aria-live="assertive">${q.speed ? speedText() : 'The answer button is on the TV, but closed.'}</p>
 ${!q.revealed ? h`<div class="row">${q.speed ? h`${post('/admin/live/speed', h`${cur}<button name="on" value="1">Clear and let everyone click again</button>`)}${post('/admin/live/speed', h`${cur}<button>Close the answer button</button>`)}` : post('/admin/live/speed', h`${cur}<button class="primary" name="on" value="1">Open the answer button</button>`)}</div>` : ''}
@@ -195,8 +205,7 @@ ${remaining > 0 && post('/admin/live/skip', h`${cur}<button>Skip, ask later</but
 ${post('/admin/live/next', h`${cur}<button class="primary">${remaining ? 'Next question' : 'Finish this game'}</button>`)}</div>`
   : h`<h1>${game}</h1>${remaining ? h`<p class="muted">The TV is showing the name of the game. ${remaining} question${remaining === 1 ? '' : 's'} ready.</p>${post('/admin/live/next', h`<button class="big">${remaining === list.length ? 'Ask the first question' : 'Ask the next question'}</button>`)}`
     : list.length ? h`<p>That was the last question. Pick another game above.</p>` : h`<p>No questions here yet. Make some from <a href="/admin/players">Players</a> or <a href="/admin/survey">Survey</a>, or <a href="/admin/questions">write one</a>.</p>`}`}</section>
-${list.length > 0 && h`<details class="card"><summary>All questions in ${game}</summary><table>${list.map(x => h`<tr class="${x.used ? 'used' : ''}"><td>${x.prompt}</td><td class="num">${x.points}</td><td class="end">${x.id === q?.id ? 'Now' : post(`/admin/questions/${x.id}/show`, h`<button class="link">${x.used ? 'Ask again' : 'Ask now'}</button>`)}</td></tr>`)}</table>
-${post('/admin/live/restart', confirmBtn('Start this game over', `Mark every ${game} question as not asked? Points stay as they are.`))}</details>`}
+${list.length > 0 && h`<details class="card"><summary>All questions in ${game}</summary><table>${list.map(x => h`<tr class="${x.used ? 'used' : ''}"><td>${x.prompt}</td><td class="num">${x.points}</td><td class="end">${x.id === q?.id ? 'Now' : post(`/admin/questions/${x.id}/show`, h`<button class="link">${x.used ? 'Ask again' : 'Ask now'}</button>`)}</td></tr>`)}</table></details>`}
 ${ts.length > 0 && h`<details class="card"><summary>Teams and extra points</summary>${teamTools}</details>`}
 ${log.length > 0 && h`<details class="card"><summary>Points history</summary><table>${log.map(s => h`<tr><td><i class="dot" style="background:${s.color}"></i>${s.name}</td><td class="num">${s.points > 0 ? '+' : ''}${s.points}</td><td>${s.note}</td><td class="end">${undo(s)}</td></tr>`)}</table>
 ${post('/admin/scores/reset', confirmBtn('Reset all points', 'Set every team back to zero? This clears the points history.'))}</details>`}`, 'game');
@@ -279,7 +288,7 @@ const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!s.open||
 btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0}catch{if(sent===mine)sent=0;last=''}};
 async function tick(){for(;;){try{const r=await fetch('/tv.json?since='+version);if(r.status===401){location.reload();return}if(!r.ok)throw 0;const s=await r.text();version=r.headers.get('x-version');if(s!==last){const d=JSON.parse(s);last=s;
 scores.replaceChildren(...d.teams.map(t=>{const b=el('div','bteam');b.style.background=t.color;b.append(el('div','bname',t.name),el('div','bscore',t.score));return b}));
-q.replaceChildren(...(d.q?[el('div','bcat',d.game+' · '+d.q.points+' points'+(d.leverage?' · '+d.leverage+' on 5x':'')),el('div','bprompt'+(d.q.prompt.length>160?' longq':''),d.q.prompt),...(d.q.feud?[feud(d.q.feud)]:[]),...(d.q.answer?[el('div','banswer',d.q.answer)]:[])]:[el('div','bprompt title',d.game||'Family Game Night')]));speed(d.speed)}}catch{await wait()}}}tick()</script></body></html>`);
+q.replaceChildren(...(d.q?[el('div','bcat',d.game+' · '+d.q.points+' points'+(d.leverage?' · '+d.leverage:'')),el('div','bprompt'+(d.q.prompt.length>160?' longq':''),d.q.prompt),...(d.q.feud?[feud(d.q.feud)]:[]),...(d.q.answer?[el('div','banswer',d.q.answer)]:[])]:[el('div','bprompt title',d.game||'Family Game Night')]));speed(d.speed)}}catch{await wait()}}}tick()</script></body></html>`);
 
 const agentPage = () => page('Agent', h`<div class="row spread"><h1>Agent</h1>${post('/admin/agent/clear', confirmBtn('Clear chat', 'Clear this chat? The game data stays.'))}</div>
 <p class="muted">Say what to add, change or delete. Try "Add Hadi, 18 to 35, from Omar's place, to Blue Team" or "Give Red Team 20 points".</p>
@@ -359,7 +368,9 @@ const ACTIONS = [
     const n = nextQuestion(game, q?.id); if (n) ask(n); else setLive(game); return '/admin'; }],
   ['live/skip', f => { const q = live(); if (!q || q.id !== Number(f.get('question'))) return '/admin';
     const n = nextQuestion(gameOf(q.category), q.id); if (n) { run('UPDATE questions SET used=0 WHERE id=?', q.id); ask(n); } return '/admin'; }],
-  ['live/restart', () => { const g = currentGame(); if (g) { for (const q of questionsIn(g)) run('UPDATE questions SET used=0 WHERE id=?', q.id); setLive(g); } return '/admin'; }],
+  ['live/restart', f => { const g = f.get('game'); if (!GAMES.includes(g)) throw new Bad('Please pick a game.');
+    for (const q of questionsIn(g)) run('UPDATE questions SET used=0 WHERE id=?', q.id);
+    if (currentGame() === g) setLive(g); return '/admin'; }],
   ['live/reveal', f => { const q = live(); if (!q || q.id !== Number(f.get('question'))) return '/admin';
     const bit = feudAnswers(q) ? 1 << int(f, 'index', 0, 9) : 1; run('UPDATE live SET revealed=?', q.revealed ^ bit); return '/admin'; }],
   // Turning it on again while it is on starts a new round: the winner is cleared and the buttons work again.
@@ -368,20 +379,23 @@ const ACTIONS = [
   ['live/leverage', f => { const q = live(), t = int(f, 'team', 1, 1e9);
     if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
     if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
-    const ids = levered(), next = ids.includes(t) ? ids.filter(id => id !== t) : [...ids, t];
-    run('UPDATE live SET leverage=?', JSON.stringify(next)); return '/admin'; }],
+    const map = levered();
+    if (leverOf(t)) delete map[String(t)];
+    else { const times = int(f, 'times', 1, 100); map[String(t)] = times; run('UPDATE live SET times=?', times); }
+    run('UPDATE live SET leverage=?', JSON.stringify(map)); return '/admin'; }],
   ['live/award', f => { const q = live(), t = int(f, 'team', 1, 1e9); let pts = int(f, 'points', -10000, 10000);
     if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
     if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
-    const five = levered().includes(t); if (five) pts *= LEVERAGE;
-    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, pts, `${five ? '5x · ' : ''}${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
+    const times = leverOf(t); if (times) pts *= times;
+    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, pts, `${times ? `${times}x · ` : ''}${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
     if (!feudAnswers(q)) run('UPDATE live SET revealed=1'); return '/admin'; }],
   ['live/miss', f => { const q = live(), t = int(f, 'team', 1, 1e9);
     if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
     if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
-    if (!levered().includes(t)) throw new Bad('That team is not on 5x for this question.');
-    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, -q.points * LEVERAGE, `Missed 5x · ${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
-    run('UPDATE live SET leverage=?', JSON.stringify(levered().filter(id => id !== t))); return '/admin'; }],
+    const times = leverOf(t); if (!times) throw new Bad('That team is not on leverage for this question.');
+    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, -q.points * times, `Missed ${times}x · ${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
+    const map = levered(); delete map[String(t)];
+    run('UPDATE live SET leverage=?', JSON.stringify(map)); return '/admin'; }],
   ['assign', f => { db.exec('BEGIN'); try { assign(!!f.get('everyone')); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } return '/admin/players'; }],
   ['players', f => { const name = cleanName(f); if (takenName(name)) throw new Bad('That name is already taken. Please change it.'); run('INSERT INTO players (name,household,age) VALUES (?,?,?)', name, '', ''); return '/admin/players'; }],
   ['players/:id/team', (f, id) => { const t = f.get('team') ? int(f, 'team', 1, 1e9) : null; if (t && !get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404); run('UPDATE players SET team_id=? WHERE id=?', t, id); return `/admin/players#p${id}`; }],
@@ -425,7 +439,7 @@ async function handle(req, res) {
     if (url === '/tv.json') { if (!guestOf(req)) throw new Bad('Please enter your name first.', 401);
       await news(searchParams.get('since'));
       const guest = guestOf(req), q = live(), feud = q && feudAnswers(q), s = buzzState();
-      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, leverage: leverNames().join(', '), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
+      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, leverage: leverLabel(), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
