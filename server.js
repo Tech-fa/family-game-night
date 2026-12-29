@@ -93,7 +93,7 @@ function speedRound() {
   const { round, id, name } = get('SELECT l.round, g.id, g.name FROM live l LEFT JOIN guests g ON g.id=l.first_guest');
   return id || !q.revealed || gameOf(q.category) === FEUD ? { round, id, name } : null;
 }
-// Trivia always shows the answer button on the TV. It stays disabled until the host opens it for this question.
+// Trivia always shows "I want to answer" on the TV. A click counts only after the host opens the button.
 function buzzState() {
   const q = live();
   if (!q) return null;
@@ -275,8 +275,8 @@ const boardPage = guest => new Safe(`<!doctype html><html lang="en"><head><meta 
 const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;e.textContent=x??'';return e};let last='',version='',round=0,sent=0;
 const btn=document.getElementById('btn'),buzz=document.getElementById('buzz'),wait=()=>new Promise(r=>setTimeout(r,1000));
 const feud=l=>{const b=el('div','bfeud');b.append(...l.map((a,i)=>{const r=el('div',a?'on':'');r.append(el('span','',(i+1)+'. '+(a?a.text:'')),el('b','',a&&a.count));return r}));return b};
-const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!s.open||!!s.name||sent===round;btn.className=s.you?'you':'';btn.textContent=!s.open?'Wait for the host':s.you?'You were first! Go ahead':s.name?s.name+' was first':'I want to answer'};
-btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0}catch{if(sent===mine)sent=0;last=''}};
+const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!!s.name||sent===round;btn.className=s.you?'you':'';btn.textContent=s.you?'You were first! Go ahead':s.name?s.name+' was first':'I want to answer'};
+btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0;const d=await r.json();if(!d.first)throw 0}catch{if(sent===mine)sent=0;last=''}};
 async function tick(){for(;;){try{const r=await fetch('/tv.json?since='+version);if(r.status===401){location.reload();return}if(!r.ok)throw 0;const s=await r.text();version=r.headers.get('x-version');if(s!==last){const d=JSON.parse(s);last=s;
 scores.replaceChildren(...d.teams.map(t=>{const b=el('div','bteam');b.style.background=t.color;b.append(el('div','bname',t.name),el('div','bscore',t.score));return b}));
 q.replaceChildren(...(d.q?[el('div','bcat',d.game+' · '+d.q.points+' points'+(d.leverage?' · '+d.leverage+' on 5x':'')),el('div','bprompt'+(d.q.prompt.length>160?' longq':''),d.q.prompt),...(d.q.feud?[feud(d.q.feud)]:[]),...(d.q.answer?[el('div','banswer',d.q.answer)]:[])]:[el('div','bprompt title',d.game||'Family Game Night')]));speed(d.speed)}}catch{await wait()}}}tick()</script></body></html>`);
@@ -457,6 +457,7 @@ async function handle(req, res) {
   if (isPost && url === '/tv/buzz') {
     const f = await body(req), guest = guestOf(req);
     if (!guest) throw new Bad('Please enter your name first.', 401);
+    if (!speedRound()) throw new Bad('The answer button is not open yet.', 409);
     return send(res, JSON.stringify({ first: claim(guest, Number(f.get('round'))) }), 200, 'application/json');
   }
   if (isPost && url === '/login') {
