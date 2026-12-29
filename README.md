@@ -12,6 +12,7 @@ Needs Node 24 or newer. Nothing to install.
 - `/tv` is the TV screen: scores, the current game and the current question. Anyone with the link can follow along after entering a name. Names must be different and last 24 hours.
 - Speed questions: on `/admin`, press "Make this a speed question". Everyone on `/tv` gets an "I want to answer" button. The first click to reach the server wins, the other buttons stop working, and you see the name. If the answer is wrong, clear it and let everyone click again.
 - Form questions are in `fields.js`. Each player name must be unique. If someone sends the form with a name that is already used, the form asks them to change it.
+- On `/admin/players`, add a player with just a name. Names must be unique.
 - Everything is stored in `data/`. Stop the server before copying that folder as a backup.
 
 To share the form from this computer, keep the server running and run this in a second terminal:

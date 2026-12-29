@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { AGES, SECTIONS, FIELDS } from './fields.js';
+import { SECTIONS, FIELDS } from './fields.js';
 import { createAgent } from './agent.js';
 
 const ROOT = import.meta.dirname;
@@ -115,7 +115,7 @@ function assign(everyone) {
   for (const p of todo) {
     const rate = t => {
       const m = ps.filter(x => x.team_id === t.id);
-      return [m.length, m.filter(x => house(x) === house(p)).length * 2 + (p.age ? m.filter(x => x.age === p.age).length : 0), Math.random()];
+      return [m.length, (house(p) ? m.filter(x => house(x) === house(p)).length : 0) * 2 + (p.age ? m.filter(x => x.age === p.age).length : 0), Math.random()];
     };
     const best = ts.map(t => ({ t, k: rate(t) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.k[2] - b.k[2])[0].t;
     p.team_id = best.id;
@@ -198,9 +198,9 @@ ${post('/admin/assign', h`<input type="hidden" name="everyone" value="1">${confi
 ${post('/admin/players/questions', h`<button>Make Who is it questions from every answer</button>`)}</div>
 <p class="muted">Who is it questions are made from the About you answers. Survey answers stay on the Survey page so you can edit them first.</p>
 <p class="muted">Assigning keeps team sizes even, then splits households and mixes ages.</p>
-${post('/admin/players', h`<input name="name" placeholder="Add someone by name" required maxlength="80" aria-label="Name"><input name="household" placeholder="Household" required maxlength="80" aria-label="Household"><select name="age" aria-label="Age group">${options(AGES.map(a => [a, a]), AGES[2])}</select><button>Add player</button>`, 'card row')}
+${post('/admin/players', h`<input name="name" placeholder="Add someone by name" required maxlength="80" aria-label="Name"><button>Add player</button>`, 'card row')}
 ${ps.map(p => { const a = JSON.parse(p.answers), given = FIELDS.filter(f => a[f.key]);
-  return h`<section class="card" id="p${p.id}"><div class="row spread"><div><h2>${p.name}</h2><span class="muted">${p.household}${p.age && h` · ${p.age}`}</span></div>
+  return h`<section class="card" id="p${p.id}"><div class="row spread"><div><h2>${p.name}</h2>${(p.household || p.age) && h`<span class="muted">${p.household}${p.household && p.age && ' · '}${p.age}</span>`}</div>
 ${post(`/admin/players/${p.id}/team`, h`<select name="team" aria-label="Team for ${p.name}" onchange="this.form.submit()">${options([['', 'No team'], ...ts.map(t => [t.id, t.name])], p.team_id)}</select><noscript><button>Save</button></noscript>`)}</div>
 ${p.off_limits && h`<p class="err"><b>Off limits:</b> ${p.off_limits}</p>`}
 <details><summary>${given.length ? `${given.length} answers` : 'No answers'}</summary><dl>${given.map(f => h`<dt>${f.label}</dt><dd>${a[f.key]} ${f.quiz && post(`/admin/players/${p.id}/question`, h`<button name="field" value="${f.key}" class="link">Make a question</button>`)}</dd>`)}</dl>
@@ -307,7 +307,6 @@ const text = (f, k, max, need) => {
   return v;
 };
 const int = (f, k, min, max) => { const n = Number(f.get(k) || NaN); if (!Number.isInteger(n) || n < min || n > max) throw new Bad(`${k} must be a whole number from ${min} to ${max}.`); return n; };
-const age = f => { const a = f.get('age'); if (!AGES.includes(a)) throw new Bad('Please choose an age group.'); return a; };
 const cleanName = (f, max = 80) => text(f, 'name', max, true).replace(/\s+/g, ' ');
 const takenName = (name, exceptId = 0) => !!get('SELECT 1 FROM players WHERE name=? COLLATE NOCASE AND id<>?', name, exceptId);
 const hash = s => crypto.createHash('sha256').update(s).digest();
@@ -372,7 +371,7 @@ const ACTIONS = [
     run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, -q.points * LEVERAGE, `Missed 5x · ${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
     run('UPDATE live SET leverage=?', JSON.stringify(levered().filter(id => id !== t))); return '/admin'; }],
   ['assign', f => { db.exec('BEGIN'); try { assign(!!f.get('everyone')); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } return '/admin/players'; }],
-  ['players', f => { const name = cleanName(f); if (takenName(name)) throw new Bad('That name is already taken. Please change it.'); run('INSERT INTO players (name,household,age) VALUES (?,?,?)', name, text(f, 'household', 80, true), age(f)); return '/admin/players'; }],
+  ['players', f => { const name = cleanName(f); if (takenName(name)) throw new Bad('That name is already taken. Please change it.'); run('INSERT INTO players (name,household,age) VALUES (?,?,?)', name, '', ''); return '/admin/players'; }],
   ['players/:id/team', (f, id) => { const t = f.get('team') ? int(f, 'team', 1, 1e9) : null; if (t && !get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404); run('UPDATE players SET team_id=? WHERE id=?', t, id); return `/admin/players#p${id}`; }],
   ['players/:id/delete', (f, id) => { run('DELETE FROM players WHERE id=?', id); return '/admin/players'; }],
   ['players/questions', () => { let n = 0;
