@@ -253,7 +253,7 @@ const surveyPage = () => page('Survey', h`<h1>Survey</h1><p class="muted">Counte
 ${FIELDS.filter(f => f.tally).map(f => { const r = tally(f.key); return h`<section class="card"><h2>${f.label}</h2>${r.length ? h`<table>${r.map(x => h`<tr><td>${x.text}<div class="muted">${x.who.join(', ')}</div>
 ${post('/admin/survey/edit', h`<input type="hidden" name="field" value="${f.key}"><input type="hidden" name="key" value="${x.key}"><input name="text" value="${x.text}" required maxlength="60" aria-label="Edit ${x.text}"><button>Save</button>`, 'row')}
 ${r.length > 1 && post('/admin/survey/merge', h`<input type="hidden" name="field" value="${f.key}"><input type="hidden" name="key" value="${x.key}"><select name="into" aria-label="Merge ${x.text} into">${r.filter(y => y.key !== x.key).map(y => h`<option value="${y.key}">${y.text}</option>`)}</select><button>Merge into</button>`, 'row')}</td><td class="num">${x.n}</td></tr>`)}</table>
-${post('/admin/survey/question', h`<button name="field" value="${f.key}">Make a question from the top 6</button>`)}` : h`<p class="muted">No answers yet.</p>`}</section>`; })}`, 'survey');
+${post('/admin/survey/question', h`<input type="hidden" name="field" value="${f.key}"><label class="pts">How many answers<input type="number" name="count" value="${Math.min(6, r.length)}" required min="1" max="${Math.min(10, r.length)}"></label><button>Make a question</button>`, 'row')}` : h`<p class="muted">No answers yet.</p>`}</section>`; })}`, 'survey');
 
 const joinPage = (guest, err, name = guest?.name) => page('Join the game', h`<div class="hero"><h1>Join the game</h1><p>Enter your name to see the game. The host sees it when you are first to answer.</p></div>
 <form method="post" action="/tv/name" class="card stack narrow">${err && h`<p class="err">${err}</p>`}<label>Your name<input name="name" value="${name}" required maxlength="30" autofocus autocomplete="name"></label><button class="big">${guest ? 'Save' : 'Join'}</button></form>`);
@@ -391,7 +391,8 @@ const ACTIONS = [
   ['questions/:id/used', (f, id) => { run('UPDATE questions SET used=1-used WHERE id=?', id); return '/admin/questions'; }],
   ['questions/:id/delete', (f, id) => { run('DELETE FROM questions WHERE id=?', id); return '/admin/questions'; }],
   ['questions/:id/show', (f, id) => { const q = get('SELECT * FROM questions WHERE id=?', id); if (!q) throw new Bad('Not found.', 404); ask(q); return '/admin'; }],
-  ['survey/question', f => { const d = FIELDS.find(x => x.tally && x.key === f.get('field')), r = d && tally(d.key).slice(0, 6); if (!r?.length) throw new Bad('No answers yet.');
+  ['survey/question', f => { const d = FIELDS.find(x => x.tally && x.key === f.get('field')), allAnswers = d && tally(d.key); if (!allAnswers?.length) throw new Bad('No answers yet.');
+    const n = int(f, 'count', 1, Math.min(10, allAnswers.length)), r = allAnswers.slice(0, n);
     return `/admin/questions#q${addQuestion('Family Feud', d.label, r.map(x => `${x.text} (${x.n})`).join('\n'))}`; }],
   ['survey/edit', f => { rewriteSurvey(text(f, 'field', 40, true), text(f, 'key', 80, true), text(f, 'text', 60, true)); return '/admin/survey'; }],
   ['survey/merge', f => { const field = text(f, 'field', 40, true), into = text(f, 'into', 80, true), target = tally(field).find(x => x.key === into);

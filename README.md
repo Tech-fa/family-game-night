@@ -7,7 +7,7 @@ Needs Node 24 or newer. Nothing to install.
 - `/` is the public form for players.
 - `/admin` is for the host. The password is in `data/password.txt`. Edit that file and restart to change it.
 - `/admin` is also where you run the night: pick a game, ask one question at a time, give points. A team can go 5x on the current question: a correct answer wins 5 times the points, and a miss loses 5 times the points.
-- `/admin/survey` shows who gave each survey answer. If someone wrote "me", it is counted as their own name. You can edit a spelling or merge two answers that are the same person.
+- `/admin/survey` shows who gave each survey answer. If someone wrote "me", it is counted as their own name. You can edit a spelling or merge two answers that are the same person. When you make a Family Feud question, choose how many of the top answers to include.
 - On `/admin/players`, "Make Who is it questions from every answer" turns the About you answers into questions. Survey answers are not included.
 - `/tv` is the TV screen: scores, the current game and the current question. Anyone with the link can follow along after entering a name. Names must be different and last 24 hours.
 - Speed questions: on `/admin`, press "Make this a speed question". Everyone on `/tv` gets an "I want to answer" button. The first click to reach the server wins, the other buttons stop working, and you see the name. If the answer is wrong, clear it and let everyone click again.
