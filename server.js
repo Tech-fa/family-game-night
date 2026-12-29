@@ -93,6 +93,15 @@ function speedRound() {
   const { round, id, name } = get('SELECT l.round, g.id, g.name FROM live l LEFT JOIN guests g ON g.id=l.first_guest');
   return id || !q.revealed || gameOf(q.category) === FEUD ? { round, id, name } : null;
 }
+// Trivia always shows the answer button on the TV. It stays disabled until the host opens it for this question.
+function buzzState() {
+  const q = live();
+  if (!q) return null;
+  const trivia = gameOf(q.category) === 'Trivia', s = speedRound();
+  if (s) return { ...s, open: true };
+  if (!trivia || q.revealed) return null;
+  return { round: get('SELECT round FROM live').round, id: null, name: null, open: false };
+}
 // The server handles one click at a time and only the first finds first_guest empty, so there is always exactly one winner.
 // The round stops a late click from an earlier round from counting in this one.
 const claim = (guest, round) => speedRound()?.round === round
@@ -175,7 +184,10 @@ ${ts.length > 0 && h`<div class="speed"><p class="muted">5x: a correct answer wi
 ${levered().length > 0 && h`<div class="row">${ts.filter(t => levered().includes(t.id)).map(t => post('/admin/live/miss', h`${cur}<button name="team" value="${t.id}" class="danger">${t.name} missed 5x, lose ${q.points * LEVERAGE}</button>`))}</div>`}</div>`}
 ${ts.length > 0 && post('/admin/live/award', h`${cur}<label class="pts">Points<input type="number" name="points" value="${q.points}" required step="1" min="-10000" max="10000"></label>${ts.map(t => h`<button name="team" value="${t.id}" style="background:${t.color}">${levered().includes(t.id) ? `${t.name} 5x` : t.name}</button>`)}`, 'award')}
 ${log[0] && h`<div class="row last"><span>Last: <b>${log[0].points > 0 ? '+' : ''}${log[0].points} ${log[0].name}</b></span> ${undo(log[0])}</div>`}
-${(q.speed || feud || !q.revealed) && h`<div class="speed">${q.speed ? h`<p class="muted">Speed question</p><p id="first" class="${speedRound()?.id ? 'won' : ''}" aria-live="assertive">${speedText()}</p>
+${game === 'Trivia' ? (!q.revealed || q.speed) ? h`<div class="speed"><p class="muted">Trivia answer button</p><p id="first" class="${speedRound()?.id ? 'won' : ''}" aria-live="assertive">${q.speed ? speedText() : 'The answer button is on the TV, but closed.'}</p>
+${!q.revealed ? h`<div class="row">${q.speed ? h`${post('/admin/live/speed', h`${cur}<button name="on" value="1">Clear and let everyone click again</button>`)}${post('/admin/live/speed', h`${cur}<button>Close the answer button</button>`)}` : post('/admin/live/speed', h`${cur}<button class="primary" name="on" value="1">Open the answer button</button>`)}</div>` : ''}
+${q.speed && !q.revealed ? h`<script>${new Safe(FIRST_JS)}</script>` : ''}</div>` : ''
+  : (q.speed || feud || !q.revealed) && h`<div class="speed">${q.speed ? h`<p class="muted">Speed question</p><p id="first" class="${speedRound()?.id ? 'won' : ''}" aria-live="assertive">${speedText()}</p>
 <div class="row">${post('/admin/live/speed', h`${cur}<button name="on" value="1">Clear and let everyone click again</button>`)}${post('/admin/live/speed', h`${cur}<button>Turn off speed</button>`)}</div>
 <script>${new Safe(FIRST_JS)}</script>` : post('/admin/live/speed', h`${cur}<button name="on" value="1">Make this a speed question</button> <span class="muted">Players get a button. The first to click answers.</span>`)}</div>`}
 <div class="row">${!feud && post('/admin/live/reveal', h`${cur}<button>${q.revealed ? 'Hide on TV' : game === 'Challenge' ? 'Show how to win on TV' : 'Show answer on TV'}</button>`)}
@@ -263,7 +275,7 @@ const boardPage = guest => new Safe(`<!doctype html><html lang="en"><head><meta 
 const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;e.textContent=x??'';return e};let last='',version='',round=0,sent=0;
 const btn=document.getElementById('btn'),buzz=document.getElementById('buzz'),wait=()=>new Promise(r=>setTimeout(r,1000));
 const feud=l=>{const b=el('div','bfeud');b.append(...l.map((a,i)=>{const r=el('div',a?'on':'');r.append(el('span','',(i+1)+'. '+(a?a.text:'')),el('b','',a&&a.count));return r}));return b};
-const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!!s.name||sent===round;btn.className=s.you?'you':'';btn.textContent=s.you?'You were first! Go ahead':s.name?s.name+' was first':'I want to answer'};
+const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!s.open||!!s.name||sent===round;btn.className=s.you?'you':'';btn.textContent=!s.open?'Wait for the host':s.you?'You were first! Go ahead':s.name?s.name+' was first':'I want to answer'};
 btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0}catch{if(sent===mine)sent=0;last=''}};
 async function tick(){for(;;){try{const r=await fetch('/tv.json?since='+version);if(r.status===401){location.reload();return}if(!r.ok)throw 0;const s=await r.text();version=r.headers.get('x-version');if(s!==last){const d=JSON.parse(s);last=s;
 scores.replaceChildren(...d.teams.map(t=>{const b=el('div','bteam');b.style.background=t.color;b.append(el('div','bname',t.name),el('div','bscore',t.score));return b}));
@@ -412,8 +424,8 @@ async function handle(req, res) {
     if (url === '/admin/board') return go(res, '/tv');
     if (url === '/tv.json') { if (!guestOf(req)) throw new Bad('Please enter your name first.', 401);
       await news(searchParams.get('since'));
-      const guest = guestOf(req), q = live(), feud = q && feudAnswers(q), s = speedRound();
-      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id }, leverage: leverNames().join(', '), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
+      const guest = guestOf(req), q = live(), feud = q && feudAnswers(q), s = buzzState();
+      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, leverage: leverNames().join(', '), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
