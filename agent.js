@@ -19,7 +19,7 @@ Allowed actions (fields marked ? are optional; leave out what should not change)
 {"do":"add_team","name":"","color":"#rrggbb"?}
 {"do":"edit_team","id":1,"name":""?,"color":""?}
 {"do":"delete_team","id":1}
-{"do":"add_player","name":"","household":"","age":"?","team":""?,"answers":{}?}
+{"do":"add_player","name":"","household":"?","age":"?","team":""?,"answers":{}?}
 {"do":"edit_player","id":1,"name":""?,"household":""?,"age":""?,"team":""?,"answers":{}?}   team is a team id or exact team name, or null for no team
 Player names must be unique. If a name is already taken, do not add or rename; say so in "reply".
 {"do":"delete_player","id":1}
@@ -73,7 +73,7 @@ export function createAgent({ db, all, get, run, assign, colors }) {
     delete_team(a) { const t = row('teams', a.id); run('DELETE FROM teams WHERE id=?', t.id); return `Delete team ${t.name} and all its points`; },
     add_player(a) { const name = str(a.name, 'player name', 80).replace(/\s+/g, ' '), t = a.team == null || a.team === '' ? null : team(a.team);
       if (takenName(name)) fail(`the name ${name} is already taken. Please change it`);
-      run('INSERT INTO players (name,household,age,team_id,answers) VALUES (?,?,?,?,?)', name, str(a.household, 'household', 80), age(a.age), t?.id ?? null, answers(a.answers ?? {})); return `Add player ${name}${t ? ` to ${t.name}` : ''}`; },
+      run('INSERT INTO players (name,household,age,team_id,answers) VALUES (?,?,?,?,?)', name, str(a.household, 'household', 80, false), age(a.age), t?.id ?? null, answers(a.answers ?? {})); return `Add player ${name}${t ? ` to ${t.name}` : ''}`; },
     edit_player(a) { const p = row('players', a.id), s = {}, said = [];
       if (has(a, 'name')) { s.name = str(a.name, 'player name', 80).replace(/\s+/g, ' '); if (takenName(s.name, p.id)) fail(`the name ${s.name} is already taken. Please change it`); said.push(`name ${s.name}`); }
       if (has(a, 'household')) { s.household = str(a.household, 'household', 80); said.push(`household ${s.household}`); }
