@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, token TEXT NOT NULL U
 // speed: the question on now is a speed question. round: goes up each time the buttons open. first_guest: who clicked first.
 for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '{}'"], ['times', 'INTEGER NOT NULL DEFAULT 5']])
   if (!db.prepare('PRAGMA table_info(live)').all().some(c => c.name === name)) db.exec(`ALTER TABLE live ADD COLUMN ${name} ${type}`);
+if (!db.prepare('PRAGMA table_info(questions)').all().some(c => c.name === 'survey_field')) db.exec('ALTER TABLE questions ADD COLUMN survey_field TEXT');
 const all = (q, ...a) => db.prepare(q).all(...a);
 const get = (q, ...a) => db.prepare(q).get(...a);
 const run = (q, ...a) => db.prepare(q).run(...a);
@@ -270,11 +271,17 @@ function rewriteSurvey(field, key, next) {
   }
   if (!n) throw new Bad('That answer is no longer on the survey.');
 }
-const surveyPage = () => page('Survey', h`<h1>Survey</h1><p class="muted">Counted answers for Family Feud. Each row shows who said it. If someone wrote "me", it is counted as their own name. Edit a spelling, or merge two rows that are the same person.</p>
-${FIELDS.filter(f => f.tally).map(f => { const r = tally(f.key); return h`<section class="card"><h2>${f.label}</h2>${r.length ? h`<table>${r.map(x => h`<tr><td>${x.text}<div class="muted">${x.who.join(', ')}</div>
+// A survey entry stays hidden while a Family Feud question made from it still exists. Older questions are matched by the survey label.
+const surveyUsed = f => get(`SELECT id FROM questions WHERE survey_field=? OR (IFNULL(survey_field,'')='' AND category='Family Feud' AND prompt=?)`, f.key, f.label);
+const surveyPage = () => {
+  const open = FIELDS.filter(f => f.tally && !surveyUsed(f));
+  return page('Survey', h`<h1>Survey</h1><p class="muted">Counted answers for Family Feud. Each row shows who said it. If someone wrote "me", it is counted as their own name. Edit a spelling, or merge two rows that are the same person. After you make a question, that survey entry stays hidden until the question is deleted.</p>
+${!open.length && h`<p class="muted">Every survey entry is already a question. Delete the question to see the entry again.</p>`}
+${open.map(f => { const r = tally(f.key); return h`<section class="card"><h2>${f.label}</h2>${r.length ? h`<table>${r.map(x => h`<tr><td>${x.text}<div class="muted">${x.who.join(', ')}</div>
 ${post('/admin/survey/edit', h`<input type="hidden" name="field" value="${f.key}"><input type="hidden" name="key" value="${x.key}"><input name="text" value="${x.text}" required maxlength="60" aria-label="Edit ${x.text}"><button>Save</button>`, 'row')}
 ${r.length > 1 && post('/admin/survey/merge', h`<input type="hidden" name="field" value="${f.key}"><input type="hidden" name="key" value="${x.key}"><select name="into" aria-label="Merge ${x.text} into">${r.filter(y => y.key !== x.key).map(y => h`<option value="${y.key}">${y.text}</option>`)}</select><button>Merge into</button>`, 'row')}</td><td class="num">${x.n}</td></tr>`)}</table>
 ${post('/admin/survey/question', h`<input type="hidden" name="field" value="${f.key}"><label class="pts">How many answers<input type="number" name="count" value="${Math.min(6, r.length)}" required min="1" max="${Math.min(10, r.length)}"></label><button>Make a question</button>`, 'row')}` : h`<p class="muted">No answers yet.</p>`}</section>`; })}`, 'survey');
+};
 
 const joinPage = (guest, err, name = guest?.name) => page('Join the game', h`<div class="hero"><h1>Join the game</h1><p>Enter your name to see the game. The host sees it when you are first to answer.</p></div>
 <form method="post" action="/tv/name" class="card stack narrow">${err && h`<p class="err">${err}</p>`}<label>Your name<input name="name" value="${name}" required maxlength="30" autofocus autocomplete="name"></label><button class="big">${guest ? 'Save' : 'Join'}</button></form>`);
@@ -417,8 +424,11 @@ const ACTIONS = [
   ['questions/:id/delete', (f, id) => { run('DELETE FROM questions WHERE id=?', id); return '/admin/questions'; }],
   ['questions/:id/show', (f, id) => { const q = get('SELECT * FROM questions WHERE id=?', id); if (!q) throw new Bad('Not found.', 404); ask(q); return '/admin'; }],
   ['survey/question', f => { const d = FIELDS.find(x => x.tally && x.key === f.get('field')), allAnswers = d && tally(d.key); if (!allAnswers?.length) throw new Bad('No answers yet.');
+    if (surveyUsed(d)) throw new Bad('That survey entry is already a question. Delete the question to make it again.');
     const n = int(f, 'count', 1, Math.min(10, allAnswers.length)), r = allAnswers.slice(0, n);
-    return `/admin/questions#q${addQuestion('Family Feud', d.label, r.map(x => `${x.text} (${x.n})`).join('\n'))}`; }],
+    const id = addQuestion('Family Feud', d.label, r.map(x => `${x.text} (${x.n})`).join('\n'));
+    run('UPDATE questions SET survey_field=? WHERE id=?', d.key, id);
+    return `/admin/questions#q${id}`; }],
   ['survey/edit', f => { rewriteSurvey(text(f, 'field', 40, true), text(f, 'key', 80, true), text(f, 'text', 60, true)); return '/admin/survey'; }],
   ['survey/merge', f => { const field = text(f, 'field', 40, true), into = text(f, 'into', 80, true), target = tally(field).find(x => x.key === into);
     if (!target) throw new Bad('Pick the answer to merge into.');
