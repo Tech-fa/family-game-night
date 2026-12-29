@@ -21,7 +21,7 @@ To share the form from this computer, keep the server running and run this in a 
 Send people the https address it prints. The address changes each time you restart the tunnel.
 Settings: `PORT`, `HOST`, `DATA_DIR` environment variables.
 
-The app adds any missing starter questions when it starts, including the challenges and the trivia sets. You can also run `node add-questions.js`. Edit `starter-questions.js` to change them.
+To load the starter questions, start the app once, then run `node add-questions.js`. Edit that file to change them.
 
 ## Update the app
 

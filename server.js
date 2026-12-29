@@ -5,7 +5,6 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { AGES, SECTIONS, FIELDS } from './fields.js';
 import { createAgent } from './agent.js';
-import { seedQuestions } from './starter-questions.js';
 
 const ROOT = import.meta.dirname;
 const DATA = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -39,7 +38,6 @@ CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, token TEXT NOT NULL U
 // speed: the question on now is a speed question. round: goes up each time the buttons open. first_guest: who clicked first.
 for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '[]'"]])
   if (!db.prepare('PRAGMA table_info(live)').all().some(c => c.name === name)) db.exec(`ALTER TABLE live ADD COLUMN ${name} ${type}`);
-seedQuestions(db);
 const all = (q, ...a) => db.prepare(q).all(...a);
 const get = (q, ...a) => db.prepare(q).get(...a);
 const run = (q, ...a) => db.prepare(q).run(...a);
