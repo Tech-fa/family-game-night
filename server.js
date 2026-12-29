@@ -102,7 +102,7 @@ function speedRound() {
   const { round, id, name } = get('SELECT l.round, g.id, g.name FROM live l LEFT JOIN guests g ON g.id=l.first_guest');
   return id || !q.revealed || gameOf(q.category) === FEUD ? { round, id, name } : null;
 }
-// Trivia always shows the answer button on the TV. It stays disabled until the host opens it for this question.
+// Trivia always shows "I want to answer" on the TV. A click counts only after the host opens the button.
 function buzzState() {
   const q = live();
   if (!q) return null;
@@ -281,12 +281,12 @@ const joinPage = (guest, err, name = guest?.name) => page('Join the game', h`<di
 
 const boardPage = guest => new Safe(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Game Night</title><link rel="stylesheet" href="/style.css"></head>
 <body class="board"><div id="scores"></div><div id="q"></div><div id="buzz" hidden><button id="btn" aria-live="assertive"></button></div><p id="me">You are ${esc(guest.name)} · <a href="/tv/name">Change name</a></p><script>
-const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;e.textContent=x??'';return e};let last='',version='',round=0,sent=0;
+const el=(t,c,x)=>{const e=document.createElement(t);e.className=c;e.textContent=x??'';return e};let last='',version='',round=0,sent=0,qid=0;
 const btn=document.getElementById('btn'),buzz=document.getElementById('buzz'),wait=()=>new Promise(r=>setTimeout(r,1000));
 const feud=l=>{const b=el('div','bfeud');b.append(...l.map((a,i)=>{const r=el('div',a?'on':'');r.append(el('span','',(i+1)+'. '+(a?a.text:'')),el('b','',a&&a.count));return r}));return b};
-const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!s.open||!!s.name||sent===round;btn.className=s.you?'you':'';btn.textContent=!s.open?'Wait for the host':s.you?'You were first! Go ahead':s.name?s.name+' was first':'I want to answer'};
-btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0}catch{if(sent===mine)sent=0;last=''}};
-async function tick(){for(;;){try{const r=await fetch('/tv.json?since='+version);if(r.status===401){location.reload();return}if(!r.ok)throw 0;const s=await r.text();version=r.headers.get('x-version');if(s!==last){const d=JSON.parse(s);last=s;
+const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!!s.name||sent===round;btn.className=s.you?'you':'';btn.textContent=s.you?'You were first! Go ahead':s.name?s.name+' was first':'I want to answer'};
+btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0;const d=await r.json();if(!d.first)throw 0}catch{if(sent===mine)sent=0;last=''}};
+async function tick(){for(;;){try{const r=await fetch('/tv.json?since='+version);if(r.status===401){location.reload();return}if(!r.ok)throw 0;const s=await r.text();version=r.headers.get('x-version');if(s!==last){const d=JSON.parse(s);last=s;if((d.q?.id||0)!==qid){sent=0;qid=d.q?.id||0}
 scores.replaceChildren(...d.teams.map(t=>{const b=el('div','bteam');b.style.background=t.color;b.append(el('div','bname',t.name),el('div','bscore',t.score));return b}));
 q.replaceChildren(...(d.q?[el('div','bcat',d.game+' · '+d.q.points+' points'+(d.leverage?' · '+d.leverage:'')),el('div','bprompt'+(d.q.prompt.length>160?' longq':''),d.q.prompt),...(d.q.feud?[feud(d.q.feud)]:[]),...(d.q.answer?[el('div','banswer',d.q.answer)]:[])]:[el('div','bprompt title',d.game||'Family Game Night')]));speed(d.speed)}}catch{await wait()}}}tick()</script></body></html>`);
 
@@ -439,7 +439,7 @@ async function handle(req, res) {
     if (url === '/tv.json') { if (!guestOf(req)) throw new Bad('Please enter your name first.', 401);
       await news(searchParams.get('since'));
       const guest = guestOf(req), q = live(), feud = q && feudAnswers(q), s = buzzState();
-      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, leverage: leverLabel(), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
+      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, leverage: leverLabel(), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { id: q.id, points: q.points, prompt: q.prompt,
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
@@ -471,6 +471,7 @@ async function handle(req, res) {
   if (isPost && url === '/tv/buzz') {
     const f = await body(req), guest = guestOf(req);
     if (!guest) throw new Bad('Please enter your name first.', 401);
+    if (!speedRound()) throw new Bad('The answer button is not open yet.', 409);
     return send(res, JSON.stringify({ first: claim(guest, Number(f.get('round'))) }), 200, 'application/json');
   }
   if (isPost && url === '/login') {
