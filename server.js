@@ -36,7 +36,7 @@ INSERT OR IGNORE INTO live (id) VALUES (1);
 CREATE TABLE IF NOT EXISTS guests (id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE, name TEXT NOT NULL, joined INTEGER NOT NULL);
 `);
 // speed: the question on now is a speed question. round: goes up each time the buttons open. first_guest: who clicked first.
-for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER']])
+for (const [name, type] of [['game', 'TEXT'], ['speed', 'INTEGER NOT NULL DEFAULT 0'], ['round', 'INTEGER NOT NULL DEFAULT 0'], ['first_guest', 'INTEGER'], ['leverage', "TEXT NOT NULL DEFAULT '[]'"]])
   if (!db.prepare('PRAGMA table_info(live)').all().some(c => c.name === name)) db.exec(`ALTER TABLE live ADD COLUMN ${name} ${type}`);
 const all = (q, ...a) => db.prepare(q).all(...a);
 const get = (q, ...a) => db.prepare(q).get(...a);
@@ -73,7 +73,10 @@ const currentGame = () => { const q = live(); return q ? gameOf(q.category) : ge
 const questionsIn = game => all('SELECT * FROM questions ORDER BY id').filter(q => gameOf(q.category) === game)
   .sort((a, b) => game === 'Trivia' ? a.points - b.points || a.id * 37 % 101 - b.id * 37 % 101 || a.id - b.id : 0);
 // Every change of question goes through here, so the next one never starts with the last one's speed setting or winner.
-const setLive = (game, id = null) => run('UPDATE live SET game=?, question_id=?, revealed=0, speed=0, first_guest=NULL', game, id);
+const setLive = (game, id = null) => run('UPDATE live SET game=?, question_id=?, revealed=0, speed=0, first_guest=NULL, leverage=?', game, id, '[]');
+const LEVERAGE = 5;
+const levered = () => { try { return JSON.parse(get('SELECT leverage FROM live').leverage || '[]'); } catch { return []; } };
+const leverNames = () => { const ids = levered(); return teams().filter(t => ids.includes(t.id)).map(t => t.name); };
 const ask = q => { run('UPDATE questions SET used=1 WHERE id=?', q.id); setLive(gameOf(q.category), q.id); };
 function nextQuestion(game, current) {
   const list = questionsIn(game), at = list.findIndex(q => q.id === current) + 1;
@@ -167,7 +170,10 @@ ${post('/admin/live/game', GAMES.map(g => h`<button name="game" value="${g}" cla
   : q ? h`<p class="muted">${game}${q.category !== game && ` · ${q.category}`} · ${remaining} left after this</p><p class="ask">${q.prompt}</p>
 ${feud ? h`<p class="muted">Tap an answer to show it on the TV.</p>${post('/admin/live/reveal', h`${cur}${feud.map((a, i) => h`<button name="index" value="${i}" class="${a.shown ? 'shown' : ''}" aria-pressed="${a.shown ? 'true' : 'false'}"><span>${i + 1}. ${a.text}</span><b>${a.count}</b></button>`)}`, 'feud')}`
   : h`<p class="ans">${game === 'Challenge' ? 'How to win' : 'Answer'}: <b class="pre">${q.answer || 'none written'}</b></p>`}
-${ts.length > 0 && post('/admin/live/award', h`${cur}<label class="pts">Points<input type="number" name="points" value="${q.points}" required step="1" min="-10000" max="10000"></label>${ts.map(t => h`<button name="team" value="${t.id}" style="background:${t.color}">${t.name}</button>`)}`, 'award')}
+${ts.length > 0 && h`<div class="speed"><p class="muted">5x: a correct answer wins 5 times the points. A miss loses 5 times the points.</p>
+<div class="row">${ts.map(t => post('/admin/live/leverage', h`${cur}<button name="team" value="${t.id}" class="${levered().includes(t.id) ? 'primary' : ''}">${levered().includes(t.id) ? `${t.name} is on 5x` : `${t.name} 5x`}</button>`))}</div>
+${levered().length > 0 && h`<div class="row">${ts.filter(t => levered().includes(t.id)).map(t => post('/admin/live/miss', h`${cur}<button name="team" value="${t.id}" class="danger">${t.name} missed 5x, lose ${q.points * LEVERAGE}</button>`))}</div>`}</div>`}
+${ts.length > 0 && post('/admin/live/award', h`${cur}<label class="pts">Points<input type="number" name="points" value="${q.points}" required step="1" min="-10000" max="10000"></label>${ts.map(t => h`<button name="team" value="${t.id}" style="background:${t.color}">${levered().includes(t.id) ? `${t.name} 5x` : t.name}</button>`)}`, 'award')}
 ${log[0] && h`<div class="row last"><span>Last: <b>${log[0].points > 0 ? '+' : ''}${log[0].points} ${log[0].name}</b></span> ${undo(log[0])}</div>`}
 ${(q.speed || feud || !q.revealed) && h`<div class="speed">${q.speed ? h`<p class="muted">Speed question</p><p id="first" class="${speedRound()?.id ? 'won' : ''}" aria-live="assertive">${speedText()}</p>
 <div class="row">${post('/admin/live/speed', h`${cur}<button name="on" value="1">Clear and let everyone click again</button>`)}${post('/admin/live/speed', h`${cur}<button>Turn off speed</button>`)}</div>
@@ -188,7 +194,9 @@ function playersPage() {
   const ps = all('SELECT * FROM players ORDER BY name COLLATE NOCASE'), ts = teams();
   return page('Players', h`<h1>Players <small>${ps.length}</small></h1>
 <div class="row">${post('/admin/assign', h`<button>Assign players without a team</button>`)}
-${post('/admin/assign', h`<input type="hidden" name="everyone" value="1">${confirmBtn('Reshuffle everyone', 'Put every player on a new random team?')}`)}</div>
+${post('/admin/assign', h`<input type="hidden" name="everyone" value="1">${confirmBtn('Reshuffle everyone', 'Put every player on a new random team?')}`)}
+${post('/admin/players/questions', h`<button>Make Who is it questions from every answer</button>`)}</div>
+<p class="muted">Who is it questions are made from the About you answers. Survey answers stay on the Survey page so you can edit them first.</p>
 <p class="muted">Assigning keeps team sizes even, then splits households and mixes ages.</p>
 ${post('/admin/players', h`<input name="name" placeholder="Add someone by name" required maxlength="80" aria-label="Name"><input name="household" placeholder="Household" required maxlength="80" aria-label="Household"><select name="age" aria-label="Age group">${options(AGES.map(a => [a, a]), AGES[2])}</select><button>Add player</button>`, 'card row')}
 ${ps.map(p => { const a = JSON.parse(p.answers), given = FIELDS.filter(f => a[f.key]);
@@ -215,19 +223,36 @@ ${qs.map(q => h`<section class="card ${q.used ? 'used' : ''}" id="q${q.id}"><p c
 <details><summary>Edit</summary>${qForm(`/admin/questions/${q.id}/edit`, q, 'Save')}${post(`/admin/questions/${q.id}/delete`, confirmBtn('Delete question', 'Delete this question?'))}</details></section>`)}`, 'questions');
 }
 
+const surveyKey = v => v.toLowerCase().replace(/[.,!?"']/g, '').replace(/\s+/g, ' ').trim() || v;
+const selfAnswer = v => /^(me|myself|i|moi|أنا|انا)$/i.test(v.trim());
+const surveyText = (player, raw) => selfAnswer(raw) ? player.name : raw.trim();
 function tally(key) {
   const m = new Map();
-  for (const p of all('SELECT answers FROM players')) {
-    const v = (JSON.parse(p.answers)[key] || '').trim();
-    if (!v) continue;
-    const k = v.toLowerCase().replace(/[.,!?"']/g, '').replace(/\s+/g, ' ').trim() || v;
-    const e = m.get(k) || { text: v, n: 0 };
-    e.n++; m.set(k, e);
+  for (const p of all('SELECT id, name, answers FROM players')) {
+    const raw = (JSON.parse(p.answers)[key] || '').trim();
+    if (!raw) continue;
+    const text = surveyText(p, raw), k = surveyKey(text);
+    const e = m.get(k) || { key: k, text, n: 0, who: [] };
+    e.n++; e.who.push(selfAnswer(raw) ? `${p.name} (wrote ${raw})` : p.name); m.set(k, e);
   }
   return [...m.values()].sort((a, b) => b.n - a.n);
 }
-const surveyPage = () => page('Survey', h`<h1>Survey</h1><p class="muted">Counted answers for Family Feud. Different spellings count separately, so check for near matches.</p>
-${FIELDS.filter(f => f.tally).map(f => { const r = tally(f.key); return h`<section class="card"><h2>${f.label}</h2>${r.length ? h`<table>${r.map(x => h`<tr><td>${x.text}</td><td class="num">${x.n}</td></tr>`)}</table>
+function rewriteSurvey(field, key, next) {
+  if (!FIELDS.find(f => f.tally && f.key === field)) throw new Bad('That survey question is not on the form.');
+  next = next.trim();
+  if (!next) throw new Bad('Please write the answer to keep.');
+  let n = 0;
+  for (const p of all('SELECT id, name, answers FROM players')) {
+    const a = JSON.parse(p.answers), raw = (a[field] || '').trim();
+    if (!raw || surveyKey(surveyText(p, raw)) !== key) continue;
+    a[field] = next; run('UPDATE players SET answers=? WHERE id=?', JSON.stringify(a), p.id); n++;
+  }
+  if (!n) throw new Bad('That answer is no longer on the survey.');
+}
+const surveyPage = () => page('Survey', h`<h1>Survey</h1><p class="muted">Counted answers for Family Feud. Each row shows who said it. If someone wrote "me", it is counted as their own name. Edit a spelling, or merge two rows that are the same person.</p>
+${FIELDS.filter(f => f.tally).map(f => { const r = tally(f.key); return h`<section class="card"><h2>${f.label}</h2>${r.length ? h`<table>${r.map(x => h`<tr><td>${x.text}<div class="muted">${x.who.join(', ')}</div>
+${post('/admin/survey/edit', h`<input type="hidden" name="field" value="${f.key}"><input type="hidden" name="key" value="${x.key}"><input name="text" value="${x.text}" required maxlength="60" aria-label="Edit ${x.text}"><button>Save</button>`, 'row')}
+${r.length > 1 && post('/admin/survey/merge', h`<input type="hidden" name="field" value="${f.key}"><input type="hidden" name="key" value="${x.key}"><select name="into" aria-label="Merge ${x.text} into">${r.filter(y => y.key !== x.key).map(y => h`<option value="${y.key}">${y.text}</option>`)}</select><button>Merge into</button>`, 'row')}</td><td class="num">${x.n}</td></tr>`)}</table>
 ${post('/admin/survey/question', h`<button name="field" value="${f.key}">Make a question from the top 6</button>`)}` : h`<p class="muted">No answers yet.</p>`}</section>`; })}`, 'survey');
 
 const joinPage = (guest, err, name = guest?.name) => page('Join the game', h`<div class="hero"><h1>Join the game</h1><p>Enter your name to see the game. The host sees it when you are first to answer.</p></div>
@@ -242,7 +267,7 @@ const speed=s=>{buzz.hidden=!s;if(!s)return;round=s.round;btn.disabled=!!s.name|
 btn.onclick=async()=>{const mine=sent=round;btn.disabled=true;try{const r=await fetch('/tv/buzz',{method:'POST',body:new URLSearchParams({round:mine})});if(!r.ok)throw 0}catch{if(sent===mine)sent=0;last=''}};
 async function tick(){for(;;){try{const r=await fetch('/tv.json?since='+version);if(r.status===401){location.reload();return}if(!r.ok)throw 0;const s=await r.text();version=r.headers.get('x-version');if(s!==last){const d=JSON.parse(s);last=s;
 scores.replaceChildren(...d.teams.map(t=>{const b=el('div','bteam');b.style.background=t.color;b.append(el('div','bname',t.name),el('div','bscore',t.score));return b}));
-q.replaceChildren(...(d.q?[el('div','bcat',d.game+' · '+d.q.points+' points'),el('div','bprompt'+(d.q.prompt.length>160?' longq':''),d.q.prompt),...(d.q.feud?[feud(d.q.feud)]:[]),...(d.q.answer?[el('div','banswer',d.q.answer)]:[])]:[el('div','bprompt title',d.game||'Family Game Night')]));speed(d.speed)}}catch{await wait()}}}tick()</script></body></html>`);
+q.replaceChildren(...(d.q?[el('div','bcat',d.game+' · '+d.q.points+' points'+(d.leverage?' · '+d.leverage+' on 5x':'')),el('div','bprompt'+(d.q.prompt.length>160?' longq':''),d.q.prompt),...(d.q.feud?[feud(d.q.feud)]:[]),...(d.q.answer?[el('div','banswer',d.q.answer)]:[])]:[el('div','bprompt title',d.game||'Family Game Night')]));speed(d.speed)}}catch{await wait()}}}tick()</script></body></html>`);
 
 const agentPage = () => page('Agent', h`<div class="row spread"><h1>Agent</h1>${post('/admin/agent/clear', confirmBtn('Clear chat', 'Clear this chat? The game data stays.'))}</div>
 <p class="muted">Say what to add, change or delete. Try "Add Hadi, 18 to 35, from Omar's place, to Blue Team" or "Give Red Team 20 points".</p>
@@ -329,15 +354,34 @@ const ACTIONS = [
   // Turning it on again while it is on starts a new round: the winner is cleared and the buttons work again.
   ['live/speed', f => { const q = live(); if (q && q.id === Number(f.get('question')))
     f.get('on') ? run('UPDATE live SET speed=1, first_guest=NULL, round=round+1') : run('UPDATE live SET speed=0, first_guest=NULL'); return '/admin'; }],
-  ['live/award', f => { const q = live(), t = int(f, 'team', 1, 1e9), pts = int(f, 'points', -10000, 10000);
+  ['live/leverage', f => { const q = live(), t = int(f, 'team', 1, 1e9);
     if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
     if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
-    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, pts, `${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
+    const ids = levered(), next = ids.includes(t) ? ids.filter(id => id !== t) : [...ids, t];
+    run('UPDATE live SET leverage=?', JSON.stringify(next)); return '/admin'; }],
+  ['live/award', f => { const q = live(), t = int(f, 'team', 1, 1e9); let pts = int(f, 'points', -10000, 10000);
+    if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
+    if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
+    const five = levered().includes(t); if (five) pts *= LEVERAGE;
+    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, pts, `${five ? '5x · ' : ''}${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
     if (!feudAnswers(q)) run('UPDATE live SET revealed=1'); return '/admin'; }],
+  ['live/miss', f => { const q = live(), t = int(f, 'team', 1, 1e9);
+    if (!q || q.id !== Number(f.get('question'))) throw new Bad('The question on the TV has changed. Go back and reload.', 409);
+    if (!get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404);
+    if (!levered().includes(t)) throw new Bad('That team is not on 5x for this question.');
+    run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', t, -q.points * LEVERAGE, `Missed 5x · ${q.category}: ${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}`);
+    run('UPDATE live SET leverage=?', JSON.stringify(levered().filter(id => id !== t))); return '/admin'; }],
   ['assign', f => { db.exec('BEGIN'); try { assign(!!f.get('everyone')); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; } return '/admin/players'; }],
   ['players', f => { const name = cleanName(f); if (takenName(name)) throw new Bad('That name is already taken. Please change it.'); run('INSERT INTO players (name,household,age) VALUES (?,?,?)', name, text(f, 'household', 80, true), age(f)); return '/admin/players'; }],
   ['players/:id/team', (f, id) => { const t = f.get('team') ? int(f, 'team', 1, 1e9) : null; if (t && !get('SELECT 1 FROM teams WHERE id=?', t)) throw new Bad('That team no longer exists.', 404); run('UPDATE players SET team_id=? WHERE id=?', t, id); return `/admin/players#p${id}`; }],
   ['players/:id/delete', (f, id) => { run('DELETE FROM players WHERE id=?', id); return '/admin/players'; }],
+  ['players/questions', () => { let n = 0;
+    for (const p of all('SELECT * FROM players ORDER BY id')) { const a = JSON.parse(p.answers);
+      for (const d of FIELDS) { if (!d.quiz || !a[d.key]) continue;
+        const prompt = `${d.quiz}\n“${a[d.key]}”`;
+        if (get('SELECT 1 FROM questions WHERE prompt=? AND answer=?', prompt, p.name)) continue;
+        addQuestion('Who is it?', prompt, p.name); n++; } }
+    return '/admin/questions'; }],
   ['players/:id/question', (f, id) => { const p = get('SELECT * FROM players WHERE id=?', id), d = FIELDS.find(x => x.key === f.get('field')); if (!p || !d) throw new Bad('Not found.', 404);
     const a = JSON.parse(p.answers);
     if (!d.quiz || !a[d.key]) throw new Bad('There is no answer to use.');
@@ -349,6 +393,10 @@ const ACTIONS = [
   ['questions/:id/show', (f, id) => { const q = get('SELECT * FROM questions WHERE id=?', id); if (!q) throw new Bad('Not found.', 404); ask(q); return '/admin'; }],
   ['survey/question', f => { const d = FIELDS.find(x => x.tally && x.key === f.get('field')), r = d && tally(d.key).slice(0, 6); if (!r?.length) throw new Bad('No answers yet.');
     return `/admin/questions#q${addQuestion('Family Feud', d.label, r.map(x => `${x.text} (${x.n})`).join('\n'))}`; }],
+  ['survey/edit', f => { rewriteSurvey(text(f, 'field', 40, true), text(f, 'key', 80, true), text(f, 'text', 60, true)); return '/admin/survey'; }],
+  ['survey/merge', f => { const field = text(f, 'field', 40, true), into = text(f, 'into', 80, true), target = tally(field).find(x => x.key === into);
+    if (!target) throw new Bad('Pick the answer to merge into.');
+    rewriteSurvey(field, text(f, 'key', 80, true), target.text); return '/admin/survey'; }],
 ].map(([p, fn]) => [new RegExp(`^/admin/${p.replace(':id', '(\\d{1,9})')}$`), fn]);
 const PAGES = { '/admin': gamePage, '/admin/players': playersPage, '/admin/questions': questionsPage, '/admin/survey': surveyPage, '/admin/agent': agentPage };
 
@@ -365,7 +413,7 @@ async function handle(req, res) {
     if (url === '/tv.json') { if (!guestOf(req)) throw new Bad('Please enter your name first.', 401);
       await news(searchParams.get('since'));
       const guest = guestOf(req), q = live(), feud = q && feudAnswers(q), s = speedRound();
-      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id }, game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
+      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id }, leverage: leverNames().join(', '), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { points: q.points, prompt: q.prompt,
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
