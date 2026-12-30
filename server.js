@@ -121,9 +121,11 @@ const SOUNDS = [['correct', 'Cheer'], ['wrong', 'Boo'], ['laugh', 'Laugh'], ['ap
 const MUSIC = [['wacky', 'Wacky music'], ['polka', 'Polka'], ['swing', 'Swing']];
 let soundCue = 0, soundName = '', musicName = '';
 // Recorded CC0 sounds. The TV may need one tap before the browser will play them.
-const SOUND_JS = `let musicEl,musicName='',heardSound=0,soundReady=false,pending='';
-function playSound(name){const a=new Audio('/sounds/'+name+'.mp3');a.play().catch(()=>{pending=name})}
-function setMusic(name){if(!name){if(musicEl){musicEl.pause();musicEl.currentTime=0}musicName='';return}if(musicName===name&&musicEl&&!musicEl.paused)return;musicName=name;if(!musicEl)musicEl=new Audio();musicEl.loop=true;musicEl.src='/sounds/'+name+'.mp3';musicEl.play().catch(()=>{})}
+const SOUND_JS = `let musicEl,musicName='',heardSound=0,soundReady=false,pending='',soundEls={};
+const soundEl=name=>soundEls[name]||(soundEls[name]=new Audio('/sounds/'+name+'.mp3'));
+[${[...SOUNDS, ...MUSIC].map(([id]) => JSON.stringify(id)).join(',')}].forEach(name=>{const a=soundEl(name);a.preload='auto';a.load()});
+function playSound(name){const a=soundEl(name);try{a.currentTime=0}catch{}a.play().catch(()=>{pending=name})}
+function setMusic(name){if(!name){if(musicEl){musicEl.pause();musicEl.currentTime=0}musicName='';return}if(musicName===name&&musicEl&&!musicEl.paused)return;if(musicEl){musicEl.pause();musicEl.currentTime=0}musicName=name;musicEl=soundEl(name);musicEl.loop=true;musicEl.play().catch(()=>{})}
 function hearSound(s,music){if(!soundReady){heardSound=s&&s.n||0;soundReady=true}else if(s&&s.n!==heardSound){heardSound=s.n;playSound(s.name)}setMusic(music||'')}
 document.addEventListener('pointerdown',()=>{if(pending){const name=pending;pending='';playSound(name)}if(musicName&&(!musicEl||musicEl.paused)){const name=musicName;musicName='';setMusic(name)}},{passive:true});`;
 const COLORS = ['#d9402b', '#1f6fd1', '#1c8a55', '#8a4fc7', '#c77700', '#0f8b94'];
@@ -470,7 +472,7 @@ async function handle(req, res) {
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
     if (url.startsWith('/sounds/')) { const name = path.basename(url); if (!/^[a-z-]+\.mp3$/.test(name)) throw new Bad('Not found.', 404);
-      return send(res, fs.readFileSync(path.join(ROOT, 'sounds', name)), 200, 'audio/mpeg'); }
+      return send(res, fs.readFileSync(path.join(ROOT, 'sounds', name)), 200, 'audio/mpeg', { 'Cache-Control': 'public, max-age=86400' }); }
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
   }
   if (isPost && url === '/submit') {
