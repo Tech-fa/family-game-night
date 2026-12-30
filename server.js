@@ -183,6 +183,7 @@ ${post(`/admin/teams/${t.id}/edit`, h`<input name="name" value="${t.name}" requi
 ${post(`/admin/teams/${t.id}/delete`, confirmBtn('Delete team', `Delete ${t.name} and all its points?`))}</section>`)}</div>
 ${post('/admin/teams', h`<input name="name" placeholder="New team name" required maxlength="40" aria-label="New team name"><button>Add team</button>`, 'row')}`;
   return page('Game', h`<div class="strip">${ts.map(t => h`<div style="background:${t.color}"><span>${t.name}</span><b>${t.score}</b></div>`)}</div>
+${ts.length > 0 && h`<div class="row scoreset">${ts.map(t => post(`/admin/teams/${t.id}/score`, h`<label class="pts">${t.name}<input type="number" name="score" value="${t.score}" required step="1" min="-100000" max="100000" aria-label="Score for ${t.name}"></label><button>Set score</button>`, 'row'))}</div>`}
 ${!ts.length && h`<section class="card"><h2>Add your teams to start</h2>${teamTools}</section>`}
 ${post('/admin/live/game', GAMES.map(g => h`<button name="game" value="${g}" class="${g === game ? 'primary' : ''}" ${g === game && new Safe('aria-current="true"')}>${g} <small>${left(g)}</small></button>`), 'row games')}
 <div class="row resetgames"><span class="muted">Reset a game</span>${GAMES.filter(g => questionsIn(g).length).map(g => post('/admin/live/restart', h`<input type="hidden" name="game" value="${g}">${confirmBtn(`Reset ${g}`, `Mark every ${g} question as not asked? Points stay as they are.`)}`))}</div>
@@ -366,6 +367,10 @@ const ACTIONS = [
   ['agent/clear', () => { agent.clear(); return '/admin/agent'; }],
   ['teams', f => { run('INSERT INTO teams (name,color) VALUES (?,?)', text(f, 'name', 40, true), freeColor()); return '/admin'; }],
   ['teams/:id/points', (f, id) => { if (!get('SELECT 1 FROM teams WHERE id=?', id)) throw new Bad('That team no longer exists.', 404); run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', id, int(f, 'points', -10000, 10000), text(f, 'note', 120)); return '/admin'; }],
+  ['teams/:id/score', (f, id) => { if (!get('SELECT 1 FROM teams WHERE id=?', id)) throw new Bad('That team no longer exists.', 404);
+    const next = int(f, 'score', -100000, 100000), now = get('SELECT COALESCE(SUM(points),0) s FROM scores WHERE team_id=?', id).s;
+    if (next !== now) run('INSERT INTO scores (team_id,points,note) VALUES (?,?,?)', id, next - now, `Score set to ${next}`);
+    return '/admin'; }],
   ['teams/:id/edit', (f, id) => { const c = f.get('color') || ''; if (!/^#[0-9a-f]{6}$/i.test(c)) throw new Bad('Please pick a color.'); run('UPDATE teams SET name=?, color=? WHERE id=?', text(f, 'name', 40, true), c, id); return '/admin'; }],
   ['teams/:id/delete', (f, id) => { run('DELETE FROM teams WHERE id=?', id); return '/admin'; }],
   ['scores/:id/delete', (f, id) => { run('DELETE FROM scores WHERE id=?', id); return '/admin'; }],
