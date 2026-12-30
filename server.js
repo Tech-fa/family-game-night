@@ -117,7 +117,7 @@ function buzzState() {
 const claim = (guest, round) => speedRound()?.round === round
   && run('UPDATE live SET first_guest=? WHERE speed=1 AND round=? AND first_guest IS NULL', guest.id, round).changes === 1;
 const speedText = () => { const s = speedRound(); return !s ? 'The buttons are closed.' : s.id ? `${s.name} was first` : 'Waiting for the first click…'; };
-const SOUNDS = [['correct', 'Cheer'], ['wrong', 'Boo'], ['laugh', 'Laugh'], ['applause', 'Applause'], ['drum', 'Drum roll'], ['horn', 'Air horn'], ['sad', 'Sad trombone'], ['boing', 'Boing'], ['fanfare', 'Fanfare']];
+const SOUNDS = [['correct', 'Cheer'], ['wrong', 'Boo'], ['laugh', 'Laugh'], ['applause', 'Applause'], ['drum', 'Drum roll'], ['horn', 'Air horn'], ['sad', 'Sad trombone'], ['boing', 'Boing'], ['fanfare', 'Fanfare'], ['loser', 'Loser'], ['marc', 'Marc'], ['evil-laugh', 'Evil laugh'], ['okay', 'Okay']];
 const MUSIC = [['wacky', 'Wacky music'], ['polka', 'Polka'], ['swing', 'Swing']];
 let soundCue = 0, soundName = '', musicName = '';
 // Recorded CC0 sounds. The TV may need one tap before the browser will play them.
@@ -469,7 +469,7 @@ async function handle(req, res) {
       return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, sound: { n: soundCue, name: soundName }, music: musicName, leverage: leverLabel(), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { id: q.id, points: q.points, prompt: q.prompt,
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
-    if (url.startsWith('/sounds/')) { const name = path.basename(url); if (!/^[a-z]+\.mp3$/.test(name)) throw new Bad('Not found.', 404);
+    if (url.startsWith('/sounds/')) { const name = path.basename(url); if (!/^[a-z-]+\.mp3$/.test(name)) throw new Bad('Not found.', 404);
       return send(res, fs.readFileSync(path.join(ROOT, 'sounds', name)), 200, 'audio/mpeg'); }
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
   }

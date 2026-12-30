@@ -44,3 +44,6 @@ wacky.mp3, polka.mp3, swing.mp3
   Music Loops by Kenney, CC0
   Wacky Waiting, Polka Train, Swinging Pants
   https://kenney.nl
+
+loser.mp3, marc.mp3, evil-laugh.mp3, okay.mp3
+  Original recordings by the project owner
