@@ -117,17 +117,15 @@ function buzzState() {
 const claim = (guest, round) => speedRound()?.round === round
   && run('UPDATE live SET first_guest=? WHERE speed=1 AND round=? AND first_guest IS NULL', guest.id, round).changes === 1;
 const speedText = () => { const s = speedRound(); return !s ? 'The buttons are closed.' : s.id ? `${s.name} was first` : 'Waiting for the first click…'; };
-const SOUNDS = [['correct', 'Correct'], ['wrong', 'Wrong'], ['drum', 'Drum roll'], ['applause', 'Applause'], ['horn', 'Air horn'], ['sad', 'Sad trombone'], ['boing', 'Boing'], ['fanfare', 'Fanfare']];
-let soundCue = 0, soundName = '', musicOn = false;
-// Short sounds made in the browser, so the host can hit them with no audio files.
-const SOUND_JS = `let audioCtx,musicTimer=0,musicOn=false,heardSound=0,soundReady=false;
-function audio(){if(!audioCtx)audioCtx=new AudioContext();if(audioCtx.state==='suspended')audioCtx.resume();return audioCtx}
-function beep(freq,start,dur,type,vol){const c=audio(),o=c.createOscillator(),g=c.createGain();o.type=type||'square';o.frequency.value=freq;g.gain.setValueAtTime(vol||0.07,start);g.gain.exponentialRampToValueAtTime(0.001,start+dur);o.connect(g);g.connect(c.destination);o.start(start);o.stop(start+dur+0.02)}
-function noise(start,dur,vol){const c=audio(),n=c.createBuffer(1,Math.floor(c.sampleRate*dur),c.sampleRate),d=n.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,1.4);const s=c.createBufferSource(),g=c.createGain();s.buffer=n;g.gain.value=vol||0.12;s.connect(g);g.connect(c.destination);s.start(start)}
-function playSound(name){const c=audio(),t=c.currentTime;if(name==='correct'){beep(660,t,0.12,'sine',0.09);beep(880,t+0.12,0.2,'sine',0.09)}else if(name==='wrong'){beep(180,t,0.28,'sawtooth',0.08);beep(130,t+0.22,0.4,'sawtooth',0.08)}else if(name==='drum'){for(let i=0;i<14;i++)beep(80+i*3,t+i*0.065,0.05,'triangle',0.11)}else if(name==='applause'){for(let i=0;i<8;i++)noise(t+i*0.08,0.18,0.08)}else if(name==='horn'){beep(392,t,0.5,'sawtooth',0.09);beep(494,t+0.02,0.48,'square',0.04)}else if(name==='sad'){beep(392,t,0.22,'sawtooth',0.07);beep(370,t+0.24,0.22,'sawtooth',0.07);beep(349,t+0.48,0.22,'sawtooth',0.07);beep(311,t+0.72,0.6,'sawtooth',0.07)}else if(name==='boing'){const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.setValueAtTime(160,t);o.frequency.exponentialRampToValueAtTime(620,t+0.16);o.frequency.exponentialRampToValueAtTime(120,t+0.42);g.gain.setValueAtTime(0.1,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.45);o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+0.46)}else if(name==='fanfare'){[523,659,784,1046].forEach((f,i)=>beep(f,t+i*0.13,0.18,'square',0.07))}}
-function setMusic(on){if(on===musicOn&&(!on||musicTimer))return;musicOn=on;clearInterval(musicTimer);musicTimer=0;if(!on)return;const notes=[392,494,587,494,440,523,659,523];let i=0;const step=()=>{const c=audio();beep(notes[i%notes.length],c.currentTime,0.15,'triangle',0.05);if(i%2===0)beep(notes[i%notes.length]/2,c.currentTime,0.15,'sine',0.035);i++};step();musicTimer=setInterval(step,180)}
-function hearSound(s,music){if(!soundReady){heardSound=s&&s.n||0;soundReady=true}else if(s&&s.n!==heardSound){heardSound=s.n;playSound(s.name)}setMusic(!!music)}
-document.addEventListener('pointerdown',()=>{audio();if(musicOn&&!musicTimer){musicOn=false;setMusic(true)}},{passive:true});`;
+const SOUNDS = [['correct', 'Cheer'], ['wrong', 'Boo'], ['laugh', 'Laugh'], ['applause', 'Applause'], ['drum', 'Drum roll'], ['horn', 'Air horn'], ['sad', 'Sad trombone'], ['boing', 'Boing'], ['fanfare', 'Fanfare']];
+const MUSIC = [['wacky', 'Wacky music'], ['polka', 'Polka'], ['swing', 'Swing']];
+let soundCue = 0, soundName = '', musicName = '';
+// Recorded CC0 sounds. The TV may need one tap before the browser will play them.
+const SOUND_JS = `let musicEl,musicName='',heardSound=0,soundReady=false,pending='';
+function playSound(name){const a=new Audio('/sounds/'+name+'.mp3');a.play().catch(()=>{pending=name})}
+function setMusic(name){if(!name){if(musicEl){musicEl.pause();musicEl.currentTime=0}musicName='';return}if(musicName===name&&musicEl&&!musicEl.paused)return;musicName=name;if(!musicEl)musicEl=new Audio();musicEl.loop=true;musicEl.src='/sounds/'+name+'.mp3';musicEl.play().catch(()=>{})}
+function hearSound(s,music){if(!soundReady){heardSound=s&&s.n||0;soundReady=true}else if(s&&s.n!==heardSound){heardSound=s.n;playSound(s.name)}setMusic(music||'')}
+document.addEventListener('pointerdown',()=>{if(pending){const name=pending;pending='';playSound(name)}if(musicName&&(!musicEl||musicEl.paused)){const name=musicName;musicName='';setMusic(name)}},{passive:true});`;
 const COLORS = ['#d9402b', '#1f6fd1', '#1c8a55', '#8a4fc7', '#c77700', '#0f8b94'];
 
 const freeColor = () => COLORS.find(c => !teams().some(t => t.color === c)) || COLORS[0];
@@ -195,7 +193,7 @@ ${post(`/admin/teams/${t.id}/delete`, confirmBtn('Delete team', `Delete ${t.name
 ${post('/admin/teams', h`<input name="name" placeholder="New team name" required maxlength="40" aria-label="New team name"><button>Add team</button>`, 'row')}`;
   return page('Game', h`<div class="strip">${ts.map(t => h`<div style="background:${t.color}"><span>${t.name}</span><b>${t.score}</b></div>`)}</div>
 ${ts.length > 0 && h`<div class="row scoreset">${ts.map(t => post(`/admin/teams/${t.id}/score`, h`<label class="pts">${t.name}<input type="number" name="score" value="${t.score}" required step="1" min="-100000" max="100000" aria-label="Score for ${t.name}"></label><button>Set score</button>`, 'row'))}</div>`}
-<div class="card sounds"><p class="muted">Sounds play on this page and on the TV. Tap the TV once if it stays silent.</p><div class="row">${SOUNDS.map(([id, label]) => h`<button type="button" data-sound="${id}">${label}</button>`)}<button type="button" data-sound="music">Party music</button><button type="button" data-sound="stop">Stop music</button></div></div>
+<div class="card sounds"><p class="muted">Sounds play on this page and on the TV. Tap the TV once if it stays silent.</p><div class="row">${SOUNDS.map(([id, label]) => h`<button type="button" data-sound="${id}">${label}</button>`)}${MUSIC.map(([id, label]) => h`<button type="button" data-sound="${id}">${label}</button>`)}<button type="button" data-sound="stop">Stop music</button></div></div>
 ${!ts.length && h`<section class="card"><h2>Add your teams to start</h2>${teamTools}</section>`}
 ${post('/admin/live/game', GAMES.map(g => h`<button name="game" value="${g}" class="${g === game ? 'primary' : ''}" ${g === game && new Safe('aria-current="true"')}>${g} <small>${left(g)}</small></button>`), 'row games')}
 <div class="row resetgames"><span class="muted">Reset a game</span>${GAMES.filter(g => questionsIn(g).length).map(g => post('/admin/live/restart', h`<input type="hidden" name="game" value="${g}">${confirmBtn(`Reset ${g}`, `Mark every ${g} question as not asked? Points stay as they are.`)}`))}</div>
@@ -223,7 +221,7 @@ ${list.length > 0 && h`<details class="card"><summary>All questions in ${game}</
 ${ts.length > 0 && h`<details class="card"><summary>Teams and extra points</summary>${teamTools}</details>`}
 ${log.length > 0 && h`<details class="card"><summary>Points history</summary><table>${log.map(s => h`<tr><td><i class="dot" style="background:${s.color}"></i>${s.name}</td><td class="num">${s.points > 0 ? '+' : ''}${s.points}</td><td>${s.note}</td><td class="end">${undo(s)}</td></tr>`)}</table>
 ${post('/admin/scores/reset', confirmBtn('Reset all points', 'Set every team back to zero? This clears the points history.'))}</details>`}
-<script>${new Safe(SOUND_JS + `document.querySelectorAll('[data-sound]').forEach(b=>b.onclick=async()=>{const name=b.dataset.sound;if(name==='music')setMusic(true);else if(name==='stop')setMusic(false);else playSound(name);await fetch('/admin/sound',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({name})})})`)}</script>`, 'game');
+<script>${new Safe(SOUND_JS + `document.querySelectorAll('[data-sound]').forEach(b=>b.onclick=async()=>{const name=b.dataset.sound;if(name==='stop')setMusic('');else if(name==='wacky'||name==='polka'||name==='swing')setMusic(name);else playSound(name);await fetch('/admin/sound',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({name})})})`)}</script>`, 'game');
 }
 
 function playersPage() {
@@ -468,9 +466,11 @@ async function handle(req, res) {
     if (url === '/tv.json') { if (!guestOf(req)) throw new Bad('Please enter your name first.', 401);
       await news(searchParams.get('since'));
       const guest = guestOf(req), q = live(), feud = q && feudAnswers(q), s = buzzState();
-      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, sound: { n: soundCue, name: soundName }, music: musicOn, leverage: leverLabel(), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { id: q.id, points: q.points, prompt: q.prompt,
+      return sendNews(res, { speed: s && { round: s.round, name: s.name, you: !!s.id && s.id === guest?.id, open: s.open }, sound: { n: soundCue, name: soundName }, music: musicName, leverage: leverLabel(), game: currentGame(), teams: teams().map(({ name, color, score }) => ({ name, color, score })), q: q && { id: q.id, points: q.points, prompt: q.prompt,
         answer: q.revealed && !feud ? q.answer : null, feud: feud && feud.map(a => a.shown ? { text: a.text, count: a.count } : null) } }); }
     if (url === '/style.css') return send(res, fs.readFileSync(path.join(ROOT, 'style.css')), 200, 'text/css; charset=utf-8');
+    if (url.startsWith('/sounds/')) { const name = path.basename(url); if (!/^[a-z]+\.mp3$/.test(name)) throw new Bad('Not found.', 404);
+      return send(res, fs.readFileSync(path.join(ROOT, 'sounds', name)), 200, 'audio/mpeg'); }
     if (url === '/login') return signedIn(req) ? go(res, '/admin') : send(res, loginPage());
   }
   if (isPost && url === '/submit') {
@@ -519,7 +519,7 @@ async function handle(req, res) {
     if (!isPost && url === '/admin/agent.json') return send(res, JSON.stringify(agent.messages()), 200, 'application/json');
     if (!isPost && url === '/admin/first.json') { await news(searchParams.get('since')); return sendNews(res, { text: speedText(), won: !!speedRound()?.id }); }
     if (isPost && url === '/admin/sound') { const name = (await body(req)).get('name');
-      if (name === 'music') musicOn = true; else if (name === 'stop') musicOn = false;
+      if (MUSIC.some(([id]) => id === name)) musicName = name; else if (name === 'stop') musicName = '';
       else if (SOUNDS.some(([id]) => id === name)) { soundCue++; soundName = name; }
       else throw new Bad('Unknown sound.');
       return send(res, JSON.stringify({ ok: true }), 200, 'application/json'); }
